@@ -4,15 +4,17 @@ Runs the RecruitScout extension in Chromium on a virtual screen, so the
 scraping queue runs on a server instead of a laptop. To the queue, the
 dashboard and MCP it is one more agent, under the name you give it.
 
-## Turn it on (VPS)
+## On the VPS
 
-The deploy workflow builds and starts the agent only on a server that has
-`~/recruitscout-agent.env`. Create it, then redeploy (push to `main` or run
-the workflow by hand):
+Every deploy (push to `main`) builds and restarts the agent next to the
+dashboard. Its settings are in `~/recruitscout-agent.env`, which the first
+deploy creates with `AGENT_NAME=server-1`. Edit it, then redeploy (the file
+is read when the container is created, so a plain restart does not pick it up):
 
 ```sh
 AGENT_NAME=server-1
 # Optional:
+# AGENT_ENABLED=false                  # keep the agent stopped on deploys
 # AGENT_START_POLLING=false            # start with polling off; turn it on from the dashboard
 # PROXY_SERVER=http://host:port        # residential/ISP proxy (no user:password in this flag)
 # AGENT_LANG=it-IT
@@ -20,8 +22,8 @@ AGENT_NAME=server-1
 # CHROMIUM_NO_SANDBOX=1                # only if Chromium will not start without it
 ```
 
-To stop it: `docker rm -f recruitscout-agent`, and delete the env file so the
-next deploy does not start it again.
+To stop it now: `docker rm -f recruitscout-agent`, and set
+`AGENT_ENABLED=false` so the next deploy does not start it again.
 
 ## What it does on start
 
