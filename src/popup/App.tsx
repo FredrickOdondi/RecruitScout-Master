@@ -123,6 +123,9 @@ export default function App() {
       case 'polling-off':
         alert('Swarm connect is off. Turn it on to pull tasks from the queue.');
         break;
+      case 'no-account':
+        alert(`No usable Indeed account is free (all in use, blocked or signed out), so this agent is not scraping logged out. It checks again at ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'a few minutes from now'}. Add or reactivate accounts in Indeed accounts.`);
+        break;
       case 'blocked':
         alert(`This agent was blocked by a bot check and is pausing until ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'later'}. Its task went back to the queue.`);
         break;

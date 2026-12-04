@@ -971,9 +971,9 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
 /** Outcome of one queue check, so the popup can say why nothing ran. */
 type PollResult = {
   found: boolean;
-  reason?: 'busy' | 'already-polling' | 'polling-off' | 'no-tasks' | 'error' | 'blocked';
+  reason?: 'busy' | 'already-polling' | 'polling-off' | 'no-tasks' | 'error' | 'blocked' | 'no-account';
   error?: string;
-  /** With reason 'blocked': when this agent takes tasks again. */
+  /** With reason 'blocked' or 'no-account': when this agent takes tasks again. */
   retryAt?: string;
 };
 
@@ -985,9 +985,21 @@ class ScrapeBlockedError extends Error {
   }
 }
 
+/** Stored-cookie mode with no usable Indeed account free: never scrape logged out. */
+class NoIndeedAccountError extends Error {
+  constructor(message = 'No usable Indeed account is free') {
+    super(message);
+    this.name = 'NoIndeedAccountError';
+  }
+}
+
 /** How long an agent stays off the queue after a block, so it does not burn through accounts. */
 const BLOCK_COOLDOWN_MINUTES = 20;
-const BLOCKED_UNTIL_KEY = 'recruitscout_blocked_until';
+/** How long an agent waits for an Indeed account to come free before checking again. */
+const NO_ACCOUNT_WAIT_MINUTES = 5;
+/** Until when, and why, this agent takes no queue tasks. */
+const PAUSED_KEY = 'recruitscout_paused';
+type AgentPause = { until: string; reason: 'blocked' | 'no-account' };
 
 /**
  * Background Service Worker - Main orchestration hub
@@ -1621,7 +1633,7 @@ class ServiceWorker {
     this.isPollingQueue = true;
     let foundTask = false;
     let lastError: string | undefined;
-    let blockedRetryAt: string | undefined;
+    let paused: AgentPause | undefined;
     try {
       const state = stateManager.getState();
       if (state.status === 'running') {
@@ -1634,10 +1646,11 @@ class ServiceWorker {
       const settings = await storage.getSettings();
       if (!settings.pollingEnabled) return { found: false, reason: 'polling-off' };
 
-      // Cooling down after a block: the same browser and IP would only be blocked again
-      const blockedUntil = (await chrome.storage.local.get(BLOCKED_UNTIL_KEY))[BLOCKED_UNTIL_KEY] as string | undefined;
-      if (blockedUntil && Date.parse(blockedUntil) > Date.now()) {
-        return { found: false, reason: 'blocked', retryAt: blockedUntil };
+      // Paused after a block (the same browser and IP would only be blocked
+      // again) or while no Indeed account is free
+      const pause = (await chrome.storage.local.get(PAUSED_KEY))[PAUSED_KEY] as AgentPause | undefined;
+      if (pause && Date.parse(pause.until) > Date.now()) {
+        return { found: false, reason: pause.reason, retryAt: pause.until };
       }
 
       const workerId = await this.getActiveWorkerId();
@@ -1684,10 +1697,15 @@ class ServiceWorker {
               }
             }
 
-            // Stored-cookie mode: load a leased Indeed account before the tab opens Indeed.
+            // Stored-cookie mode: load a leased Indeed account before the tab opens Indeed,
+            // and never scrape logged out: with no usable account, the task waits.
             // Browser mode: make sure no stored account is left loaded.
             if (await usesStoredCookies(queueTask.target_site)) {
-              await ensureIndeedSession(workerId);
+              if (!(await ensureIndeedSession(workerId))) {
+                paused = await this.putBackAndPause(queueTask.id, taskLabel, 'no-account', NO_ACCOUNT_WAIT_MINUTES,
+                  'No usable Indeed account is free (all in use by other agents, blocked, or signed out)');
+                break;
+              }
             } else {
               await releaseIndeedSession();
             }
@@ -1721,17 +1739,11 @@ class ServiceWorker {
               await supabaseClient.markTaskComplete(queueTask.id, wasAborted);
               if (!wasAborted) await markIndeedSessionHealthy();
             } catch (jobError) {
+              // Not failed tasks: put them back for any agent, and keep this one off the queue for a while
               if (jobError instanceof ScrapeBlockedError) {
-                // Not a failed task: put it back for any agent, and keep this one off the queue for a while
-                const retryAt = new Date(Date.now() + BLOCK_COOLDOWN_MINUTES * 60_000).toISOString();
-                console.warn(`[RecruitScout] 🛑 ${jobError.message}. Task "${taskLabel}" goes back to the queue; this agent pauses until ${retryAt}.`);
-                const requeued = await supabaseClient.requeueTask(queueTask.id);
-                if (requeued.error) {
-                  console.error('[RecruitScout] Could not put the blocked task back, marking it failed:', requeued.error);
-                  await supabaseClient.markTaskComplete(queueTask.id, true);
-                }
-                await chrome.storage.local.set({ [BLOCKED_UNTIL_KEY]: retryAt });
-                blockedRetryAt = retryAt;
+                paused = await this.putBackAndPause(queueTask.id, taskLabel, 'blocked', BLOCK_COOLDOWN_MINUTES, jobError.message);
+              } else if (jobError instanceof NoIndeedAccountError) {
+                paused = await this.putBackAndPause(queueTask.id, taskLabel, 'no-account', NO_ACCOUNT_WAIT_MINUTES, jobError.message);
               } else {
                 console.error('[RecruitScout] Remote Job Failed:', jobError);
                 await supabaseClient.markTaskComplete(queueTask.id, true);
@@ -1741,7 +1753,7 @@ class ServiceWorker {
               activeClientIdForScraping = null;
             }
 
-            if (this.abortRequested || blockedRetryAt) break;
+            if (this.abortRequested || paused) break;
 
             // Small cooldown boundary to prevent bot blocking between queue iterations
             await new Promise(r => setTimeout(r, 2000));
@@ -1773,9 +1785,22 @@ class ServiceWorker {
       }
       this.isPollingQueue = false;
     }
-    if (blockedRetryAt) return { found: true, reason: 'blocked', retryAt: blockedRetryAt };
+    if (paused) return { found: true, reason: paused.reason, retryAt: paused.until };
     if (foundTask) return { found: true };
     return lastError ? { found: false, reason: 'error', error: lastError } : { found: false, reason: 'no-tasks' };
+  }
+
+  /** Puts a queue task back to pending for any agent and keeps this agent off the queue for a while. */
+  private async putBackAndPause(taskId: string, taskLabel: string, reason: AgentPause['reason'], minutes: number, why: string): Promise<AgentPause> {
+    const pause: AgentPause = { until: new Date(Date.now() + minutes * 60_000).toISOString(), reason };
+    console.warn(`[RecruitScout] ⏸️ ${why}. Task "${taskLabel}" goes back to the queue; this agent pauses until ${pause.until}.`);
+    const requeued = await supabaseClient.requeueTask(taskId);
+    if (requeued.error) {
+      console.error('[RecruitScout] Could not put the task back, marking it failed:', requeued.error);
+      await supabaseClient.markTaskComplete(taskId, true);
+    }
+    await chrome.storage.local.set({ [PAUSED_KEY]: pause });
+    return pause;
   }
 
   private async setupOffscreenDocument(): Promise<void> {
@@ -2099,15 +2124,21 @@ class ServiceWorker {
 
       let result: any = null;
       let extractionFailed = false;
+      let signedOut = false;
 
       try {
+        // With a stored account loaded, the page must be signed in
+        const expectSignedIn = url.includes('indeed.') && (await getIndeedSessionStatus()).active;
         result = await messageRouter.sendToContent(tabId, {
           type: MessageType.EXTRACT_JOBS,
-          payload: { mode, options },
+          payload: { mode, options: { ...options, expectSignedIn } },
         });
 
         if (!result) {
           extractionFailed = true;
+        } else if (result.signedOut) {
+          extractionFailed = true;
+          signedOut = true;
         } else if (result.blocked) {
           // Jobs found before the challenge were already saved by the page's checkpoints
           extractionFailed = true;
@@ -2122,7 +2153,10 @@ class ServiceWorker {
       if (this.abortRequested) break; // Check after every await
 
       if (extractionFailed) {
-        consecutiveRetries++;
+        // Dead cookies are the account's fault, not the page's: switching
+        // accounts does not use up the page's retries (each switch blocks one
+        // account, so it ends when none is left)
+        if (!signedOut) consecutiveRetries++;
         if (consecutiveRetries > 3) {
           console.error(`[RecruitScout] ❌ Exceeded maximum consecutive recovery retries (3) on page ${pageCount}. Halting.`);
           if (blockReason) throw new ScrapeBlockedError(blockReason, pageCount);
@@ -2149,7 +2183,12 @@ class ServiceWorker {
 
         // If this agent is using a leased Indeed account, report the block and
         // switch to the next free account before the fresh tab loads.
-        if (url.includes('indeed.')) {
+        if (signedOut) {
+          console.warn(`[RecruitScout] 🔑 Page ${pageCount} is signed out: the stored account's cookies no longer log in.`);
+          const rotated = await rotateIndeedSession(`Signed out on page ${pageCount}: the stored cookies no longer log in (${recoveryUrl})`, true);
+          if (!rotated) throw new NoIndeedAccountError('Every free Indeed account is signed out, blocked or in use');
+          console.log('[RecruitScout] 🔄 Recovery: switched to the next Indeed account.');
+        } else if (url.includes('indeed.')) {
           const rotated = await rotateIndeedSession(`Blocked on page ${pageCount}: ${recoveryUrl}`);
           if (rotated) console.log('[RecruitScout] 🔄 Recovery: switched to another Indeed account.');
         }
