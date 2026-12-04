@@ -16,6 +16,11 @@ import {
   getIndeedSessionStatus,
 } from './indeed-session';
 import { applyServerAgentPreset, isServerAgent } from './server-agent';
+import { searchBaseUrl, isIndeedAccountSite } from './search-site';
+
+function hostOf(url: string): string {
+  try { return new URL(url).hostname; } catch { return ''; }
+}
 
 function extractDomainFromUrl(url: string): string {
   const hostname = parseDomain(url);
@@ -1934,17 +1939,9 @@ class ServiceWorker {
     const settings = await storage.getSettings();
     const delay = settings.crawlDelay || 2000;
 
-    // Detect Indeed domain from current tab
+    // Search the task's job-search site, never whatever Indeed page the tab was left on
     const tab = await chrome.tabs.get(tabId);
-    let baseUrl = 'https://it.indeed.com';
-    if (options?.target_site === 'spanish-indeed') {
-      baseUrl = 'https://es.indeed.com';
-    } else if (tab.url) {
-      const urlObj = new URL(tab.url);
-      if (urlObj.hostname.includes('indeed')) {
-        baseUrl = `${urlObj.protocol}//${urlObj.hostname}`;
-      }
-    }
+    const baseUrl = searchBaseUrl(options?.target_site, tab.url);
 
     try {
       for (let i = 0; i < titles.length; i++) {
@@ -2128,6 +2125,11 @@ class ServiceWorker {
       let challenged = false;
 
       try {
+        // Indeed sent the tab to its sign-in site: not a results page, so not "0 jobs, done"
+        const landedOn = await chrome.tabs.get(tabId).then(t => t.url || '', () => '');
+        if (url.includes('indeed.') && isIndeedAccountSite(hostOf(landedOn))) {
+          throw new Error(`Indeed redirected the search to ${hostOf(landedOn)}`);
+        }
         // With a stored account loaded, the page must be signed in
         const expectSignedIn = url.includes('indeed.') && (await getIndeedSessionStatus()).active;
         result = await messageRouter.sendToContent(tabId, {
