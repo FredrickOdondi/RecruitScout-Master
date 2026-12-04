@@ -15,7 +15,8 @@ import {
   releaseIndeedSession,
   getIndeedSessionStatus,
 } from './indeed-session';
-import { applyServerAgentPreset, isServerAgent } from './server-agent';
+import { applyServerAgentPreset, isServerAgent, getServerAgentConfig } from './server-agent';
+import { tabsToClose } from './tab-limit';
 import { searchBaseUrl, isIndeedAccountSite } from './search-site';
 
 function hostOf(url: string): string {
@@ -1485,6 +1486,9 @@ class ServiceWorker {
       }
     });
 
+    // Server agent: never more tabs than its limit (3 by default)
+    chrome.tabs.onCreated.addListener(tab => { void this.enforceTabLimit(tab.id); });
+
     // Tab activation event
     chrome.tabs.onActivated.addListener(async (activeInfo) => {
       // Only adopt the tab as the scraper tab if it is actually a job board page.
@@ -1633,6 +1637,42 @@ class ServiceWorker {
     return true;
   }
 
+  /**
+   * Queue empty: on a server agent, put tasks that finished more than its
+   * requeue time ago (default 1 hour) back to pending, so it keeps scraping
+   * until it is stopped. Elsewhere, or with the requeue time set to 0, the
+   * once-a-day reset. Returns true when tasks went back to pending.
+   */
+  private async requeueFinishedTasksIfDue(): Promise<boolean> {
+    const server = await getServerAgentConfig();
+    if (!server || server.requeueAfterMinutes === 0) return this.checkAndResetDailyQueue();
+
+    const result = await supabaseClient.requeueFinishedTasks(server.requeueAfterMinutes);
+    if (result.error) {
+      console.error('[RecruitScout] Could not put finished queue tasks back:', result.error);
+      return false;
+    }
+    if (!result.data) return false;
+    console.log(`[RecruitScout] 🔄 ${result.data} finished queue task(s) are over ${server.requeueAfterMinutes} min old — back to pending.`);
+    return true;
+  }
+
+  /** Server agent: closes the oldest tabs past its tab limit, never the scraper tab or a new one. */
+  private tabLimitRun: Promise<void> = Promise.resolve();
+  private enforceTabLimit(newTabId?: number): Promise<void> {
+    this.tabLimitRun = this.tabLimitRun.then(async () => {
+      const server = await getServerAgentConfig();
+      if (!server) return;
+      const tabs = await chrome.tabs.query({});
+      const keep = [this.currentTabId, newTabId].filter((id): id is number => typeof id === 'number');
+      for (const id of tabsToClose(tabs.map(t => t.id).filter((id): id is number => typeof id === 'number'), keep, server.maxTabs)) {
+        console.log(`[RecruitScout] 🧹 Closing tab ${id}: over the ${server.maxTabs}-tab limit.`);
+        await chrome.tabs.remove(id).catch(() => {});
+      }
+    }).catch(err => console.warn('[RecruitScout] Tab limit check failed:', err));
+    return this.tabLimitRun;
+  }
+
   private async pollQueue(): Promise<PollResult> {
     if (this.isPollingQueue) return { found: false, reason: 'already-polling' };
     this.isPollingQueue = true;
@@ -1768,7 +1808,7 @@ class ServiceWorker {
               lastError = response.error;
             }
             // Queue is empty — check if it's a new day and reset completed tasks
-            const wasReset = await this.checkAndResetDailyQueue();
+            const wasReset = await this.requeueFinishedTasksIfDue();
             if (wasReset) {
               // Tasks were just flipped to pending — loop continues to pick them up
               console.log('[RecruitScout] 🔄 Continuing poll after daily reset...');
