@@ -4,6 +4,7 @@ import JobsTab from'../popup/components/JobsTab';
 import ExportTab from'../popup/components/ExportTab';
 import { supabaseClient } from'../shared/supabase';
 import { BlueCcClient } from'../shared/bluecc';
+import AgentNameInput from '../shared/AgentNameInput';
 
 // Icons 
 import { Server, Settings, Search, Database, Download, Cloud, Briefcase, Users, Activity, ChevronLeft, LogOut, Menu, Hexagon, LayoutDashboard, Network, Sun, Moon, Cookie, MonitorDown, X, MessageSquare } from 'lucide-react';
@@ -1323,11 +1324,10 @@ export default function Dashboard({ onLogout }: DashboardProps) {
 
  <div className="space-y-1.5">
  <label className="text-xs font-medium text-gray-900">Worker ID / agent name (assigned_to)</label>
- <input
- type="text"
+ <AgentNameInput
  placeholder="e.g. Node-A"
  value={settings.friendName ||''}
- onChange={e => updateSetting('friendName', e.target.value)}
+ onCommit={name => updateSetting('friendName', name)}
  className="w-full bg-white border border-gray-200 rounded-md px-3 py-2 text-xs text-gray-900 focus:border-slate-600/50"
  />
  </div>

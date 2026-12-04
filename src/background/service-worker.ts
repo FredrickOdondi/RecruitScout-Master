@@ -1489,10 +1489,13 @@ class ServiceWorker {
       }
     });
 
-    // Fire heartbeat immediately when settings change 
+    // Heartbeat soon after settings change (so a rename or polling switch shows
+    // up), but not per keystroke: each name typed so far became its own agent
+    let settingsPingTimer: ReturnType<typeof setTimeout> | null = null;
     chrome.storage.onChanged.addListener((changes) => {
       if (changes.recruitscout_settings) {
-        this.pingHeartbeat();
+        if (settingsPingTimer) clearTimeout(settingsPingTimer);
+        settingsPingTimer = setTimeout(() => { settingsPingTimer = null; this.pingHeartbeat(); }, 3000);
       }
     });
 
