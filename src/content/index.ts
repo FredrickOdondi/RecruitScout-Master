@@ -7,6 +7,7 @@ import { SpanishIndeedExtractor } from './extraction/spanish-indeed-extractor';
 import { TrovolavoroExtractor } from './extraction/trovolavoro-extractor';
 import { ClickThroughExtractor } from './extraction/click-extractor';
 import { detectChallenge } from './challenge-detector';
+import { indeedSignedIn } from './indeed-signin';
 import { SalaryParser } from './extraction/salary-parser';
 import { NLPExtractor } from './extraction/nlp-extractor';
 import { JobData, ExtensionMessage, MessageType } from '../shared/types';
@@ -149,6 +150,14 @@ class ContentScript {
       if (challengeBefore) {
         console.warn(`[RecruitScout] 🛑 Bot challenge on ${window.location.href}: ${challengeBefore}`);
         return { success: false, blocked: true, reason: challengeBefore, count: 0, jobs: [] };
+      }
+
+      // A stored Indeed account was loaded but the page is signed out: its
+      // cookies no longer log in. Report it before scraping, so the agent can
+      // switch accounts and reload this page.
+      if (options?.expectSignedIn && indeedSignedIn() === false) {
+        console.warn(`[RecruitScout] 🔑 Signed out on ${window.location.href} although a stored account was loaded.`);
+        return { success: false, signedOut: true, count: 0, jobs: [] };
       }
 
       // Extract jobs using multiple strategies

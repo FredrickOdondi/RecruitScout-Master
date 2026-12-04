@@ -34,9 +34,16 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
 const LEASE_STORAGE_KEY = 'recruitscout_indeed_lease';
 const LEASE_MINUTES = 30;
 const INDEED_COOKIE_DOMAIN = 'indeed.com';
+/** Indeed's sign-in cookies: an export without them, or with them expired, cannot log in. */
+const LOGIN_COOKIES = ['SOCK', 'SHOE'];
+/** Accounts tried per claim before giving up, so a table full of bad cookies cannot loop. */
+const MAX_CLAIM_ATTEMPTS = 10;
+/** Errors in a row before an account is blocked: a page block can be the IP's fault, dead cookies cannot. */
+const BLOCK_AFTER_PAGE_BLOCKS = 3;
+const BLOCK_AFTER_BAD_COOKIES = 1;
 
 /** One cookie as exported by chrome.cookies.getAll / Cookie-Editor. */
-interface StoredCookie {
+export interface StoredCookie {
   name: string;
   value: string;
   domain: string;
@@ -115,6 +122,19 @@ function parseCookiesPayload(payload: unknown): StoredCookie[] {
   );
 }
 
+/** Why these cookies cannot sign in to Indeed, or null when they look usable. */
+export function loginCookieProblem(cookies: StoredCookie[]): string | null {
+  const now = Date.now() / 1000;
+  for (const name of LOGIN_COOKIES) {
+    const cookie = cookies.find(c => c.name === name && isIndeedDomain(c.domain));
+    if (!cookie) return `no ${name} cookie, so it was not exported from a signed-in browser`;
+    if (!cookie.session && cookie.expirationDate && cookie.expirationDate < now) {
+      return `${name} cookie expired on ${new Date(cookie.expirationDate * 1000).toISOString().slice(0, 10)}`;
+    }
+  }
+  return null;
+}
+
 function isIndeedDomain(domain: string): boolean {
   const host = domain.replace(/^\./, '').toLowerCase();
   return host === INDEED_COOKIE_DOMAIN || host.endsWith(`.${INDEED_COOKIE_DOMAIN}`);
@@ -189,31 +209,68 @@ async function applyCookies(cookies: StoredCookie[]): Promise<{ applied: number;
 
 // ── Lease lifecycle ──────────────────────────────────────────────────────────
 
+function accountName(id: string, label: string | null): string {
+  return `"${label || 'Account'}" (${id.slice(0, 8)})`;
+}
+
+/**
+ * Claims the next free account and loads its cookies. An account whose
+ * cookies cannot sign in is blocked on the spot and the next one is tried.
+ * Returns false when no usable account is free.
+ */
 async function claimAndApply(workerId: string, exclude?: string): Promise<boolean> {
-  const rows = await rpc<ClaimedSession[]>('claim_indeed_session', {
-    p_worker_id: workerId,
-    p_lease_minutes: LEASE_MINUTES,
-    p_exclude: exclude ?? null,
-  });
-
   const hadLease = !!(await loadLease());
-  const claimed = Array.isArray(rows) ? rows[0] : null;
+  let skip = exclude ?? null;
 
-  // Only touch the profile's cookies when we are swapping accounts, so a
-  // machine that never got a session keeps its owner's own Indeed login.
-  if (claimed || hadLease) await clearIndeedCookies();
+  for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+    const rows = await rpc<ClaimedSession[]>('claim_indeed_session', {
+      p_worker_id: workerId,
+      p_lease_minutes: LEASE_MINUTES,
+      p_exclude: skip,
+    });
+    const claimed = Array.isArray(rows) ? rows[0] : null;
 
-  if (!claimed) {
-    await saveLease(null);
-    console.warn('[RecruitScout Indeed Session] No free Indeed session — scraping logged out.');
-    return false;
+    // Only touch the profile's cookies when we are swapping accounts, so a
+    // machine that never got a session keeps its owner's own Indeed login.
+    if (claimed || hadLease) await clearIndeedCookies();
+
+    if (!claimed) {
+      await saveLease(null);
+      console.warn('[RecruitScout Indeed Session] No usable Indeed account is free.');
+      return false;
+    }
+
+    const cookies = parseCookiesPayload(claimed.cookies_payload);
+    const problem = loginCookieProblem(cookies);
+    if (problem) {
+      console.warn(`[RecruitScout Indeed Session] ${accountName(claimed.id, claimed.account_label)} cannot sign in (${problem}) — blocking it and trying the next account.`);
+      await reportError(claimed.id, workerId, `Bad cookies: ${problem}`, BLOCK_AFTER_BAD_COOKIES);
+      skip = claimed.id;
+      continue;
+    }
+
+    const { applied, skipped } = await applyCookies(cookies);
+    await saveLease({ id: claimed.id, label: claimed.account_label, workerId });
+    console.log(`[RecruitScout Indeed Session] Using ${accountName(claimed.id, claimed.account_label)}: ${applied} cookies set, ${skipped} skipped.`);
+    if (applied > 0) return true;
   }
 
-  const cookies = parseCookiesPayload(claimed.cookies_payload);
-  const { applied, skipped } = await applyCookies(cookies);
-  await saveLease({ id: claimed.id, label: claimed.account_label, workerId });
-  console.log(`[RecruitScout Indeed Session] Using "${claimed.account_label || claimed.id.slice(0, 8)}": ${applied} cookies set, ${skipped} skipped.`);
-  return applied > 0;
+  await saveLease(null);
+  console.warn(`[RecruitScout Indeed Session] No usable account after ${MAX_CLAIM_ATTEMPTS} tries.`);
+  return false;
+}
+
+async function reportError(sessionId: string, workerId: string, message: string, blockAfter: number): Promise<void> {
+  try {
+    await rpc<null>('report_indeed_session_error', {
+      p_session_id: sessionId,
+      p_worker_id: workerId,
+      p_message: message,
+      p_block_after: blockAfter,
+    });
+  } catch (err: any) {
+    console.warn('[RecruitScout Indeed Session] Could not report the account:', err?.message || err);
+  }
 }
 
 /**
@@ -254,22 +311,16 @@ export async function markIndeedSessionHealthy(): Promise<void> {
 }
 
 /**
- * Reports the current session as blocked and switches to the next free one.
- * Returns false when there is no session to rotate from or none is free.
+ * Reports the current account and switches to the next free one.
+ * badCookies: the account is signed out (its cookies no longer log in), so it
+ * is blocked at once; a page block only counts toward blocking it.
+ * Returns false when there is no account to rotate from or none is free.
  */
-export async function rotateIndeedSession(reason: string): Promise<boolean> {
+export async function rotateIndeedSession(reason: string, badCookies = false): Promise<boolean> {
   const lease = await loadLease();
   if (!lease) return false;
 
-  try {
-    await rpc<null>('report_indeed_session_error', {
-      p_session_id: lease.id,
-      p_worker_id: lease.workerId,
-      p_message: reason,
-    });
-  } catch (err: any) {
-    console.warn('[RecruitScout Indeed Session] Could not report block:', err?.message || err);
-  }
+  await reportError(lease.id, lease.workerId, reason, badCookies ? BLOCK_AFTER_BAD_COOKIES : BLOCK_AFTER_PAGE_BLOCKS);
 
   try {
     return await claimAndApply(lease.workerId, lease.id);
