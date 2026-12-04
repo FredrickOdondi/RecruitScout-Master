@@ -456,6 +456,32 @@ export class SupabaseClient {
    * Used to populate the "Filter by Extension" dropdown on the Export page.
    */
   async getUniqueWorkers(): Promise<string[]> {
+    // Every agent that saved a job (migration 20261204000000_job_worker_ids)
+    try {
+      const res = await fetch(`${this.baseUrl}/rest/v1/rpc/job_worker_ids`, {
+        method: 'POST',
+        headers: {
+          'apikey': this.apiKey,
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: '{}',
+        signal: AbortSignal.timeout(30000),
+      });
+      if (res.ok) {
+        const ids = await res.json();
+        // PostgREST returns a SETOF TEXT as plain strings or as { job_worker_ids } rows
+        if (Array.isArray(ids)) {
+          return ids
+            .map((row: unknown) => (typeof row === 'string' ? row : (row as { job_worker_ids?: string } | null)?.job_worker_ids))
+            .filter((id): id is string => typeof id === 'string' && id.trim() !== '');
+        }
+      }
+    } catch {
+      // fall back to sampling rows below
+    }
+    // Without the function: a sample of rows, which can miss newer agents
     try {
       const url = `${this.baseUrl}/rest/v1/jobs?select=worker_id&worker_id=not.is.null&limit=5000`;
       const res = await fetch(url, {

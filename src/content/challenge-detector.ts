@@ -14,6 +14,8 @@ const CHALLENGE_TITLES = [
   /^un momento/i,
   /^attention required/i,
   /^additional verification required/i,
+  // Indeed's Cloudflare page, served (HTTP 403) to datacenter IPs such as the VPS
+  /^security check\s*[-–|]\s*indeed/i,
 ];
 
 /** Headings on Indeed's own verification page. */
@@ -26,6 +28,8 @@ const CHALLENGE_SELECTORS = [
   '#challenge-running',
   '#challenge-body-text',
   '#cf-challenge-running',
+  '#challenge-error-text',
+  '#cf-box-container',
   'form[action*="__cf_chl"]',
 ];
 

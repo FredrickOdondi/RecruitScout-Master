@@ -163,6 +163,15 @@ class ContentScript {
       // Extract jobs using multiple strategies
       const jobs = await this.extractJobs(mode, options);
 
+      // An Indeed page with no Indeed top bar and no jobs is not an empty
+      // results page (those keep the top bar): it is an interstitial whose
+      // markers the challenge check missed, e.g. after its scripts rewrote it
+      if (jobs.length === 0 && window.location.hostname.includes('indeed.') && indeedSignedIn() === null) {
+        const reason = `not an Indeed results page (title "${document.title.slice(0, 60)}", no Indeed nav, no jobs)`;
+        console.warn(`[RecruitScout] 🛑 ${reason}`);
+        return { success: false, blocked: true, reason, count: 0, jobs: [] };
+      }
+
       // Enhance jobs with additional data
       const { jobs: enhancedJobs, blocked } = await this.enhanceJobs(jobs);
 
