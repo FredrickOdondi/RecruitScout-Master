@@ -123,6 +123,9 @@ export default function App() {
       case 'polling-off':
         alert('Swarm connect is off. Turn it on to pull tasks from the queue.');
         break;
+      case 'blocked':
+        alert(`This agent was blocked by a bot check and is pausing until ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'later'}. Its task went back to the queue.`);
+        break;
       case 'error':
         alert(`Couldn't read the queue. ${res.error || 'Check your connection and try again.'}`);
         break;

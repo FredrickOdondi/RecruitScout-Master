@@ -1,11 +1,19 @@
 import { JobData } from '../../shared/types';
 import { extractText } from '../../shared/utils';
+import { detectChallenge } from '../challenge-detector';
+
+export interface ClickThroughResult {
+    jobs: JobData[];
+    /** Why clicking stopped early: a bot challenge appeared. Null when it ran to the end. */
+    blocked: string | null;
+}
 
 export class ClickThroughExtractor {
     /**
      * Automatically clicks job cards to load and extract their full descriptions.
+     * Stops at the first bot challenge and says so in `blocked`.
      */
-    static async enrichWithDescriptions(jobs: JobData[]): Promise<JobData[]> {
+    static async enrichWithDescriptions(jobs: JobData[]): Promise<ClickThroughResult> {
         console.log(`[RecruitScout] Starting Click-Through visual extraction on ${jobs.length} jobs to find hidden descriptions...`);
         const jobsCopy = [...jobs];
         const processedJobIds = new Set<string>();
@@ -21,7 +29,16 @@ export class ClickThroughExtractor {
         // Indeed uses these common classes for the list items
         const clickables = Array.from(document.querySelectorAll('li.css-5lfssm, a.jcs-JobTitle, .job_seen_beacon, .jobsearch-SerpJobCard'));
 
+        let blocked: string | null = null;
+
         for (let i = 0; i < clickables.length; i++) {
+            // A challenge took over the page or the job panel: stop clicking, report it
+            blocked = detectChallenge(jobsCopy.length);
+            if (blocked) {
+                console.warn(`[RecruitScout] 🛑 Bot challenge while opening job cards (${i}/${clickables.length}): ${blocked}`);
+                break;
+            }
+
             const card = clickables[i] as HTMLElement;
             try {
                 // Figure out which job this card belongs to by matching the title
@@ -147,7 +164,12 @@ export class ClickThroughExtractor {
             }
         }
 
+        if (!blocked) {
+            blocked = detectChallenge(jobsCopy.length);
+            if (blocked) console.warn(`[RecruitScout] 🛑 Bot challenge after opening job cards: ${blocked}`);
+        }
+
         console.log('[RecruitScout] Automated click-through extraction completed.');
-        return jobsCopy;
+        return { jobs: jobsCopy, blocked };
     }
 }

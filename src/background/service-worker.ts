@@ -15,6 +15,7 @@ import {
   releaseIndeedSession,
   getIndeedSessionStatus,
 } from './indeed-session';
+import { applyServerAgentPreset, isServerAgent } from './server-agent';
 
 function extractDomainFromUrl(url: string): string {
   const hostname = parseDomain(url);
@@ -789,6 +790,13 @@ function sanitizeCell(val: any): string {
 async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
   if (!jobs || jobs.length === 0) return;
 
+  // Sheets auth comes from Chrome's Google sign-in (chrome.identity), which a
+  // server Chromium does not have: the jobs stay in Supabase for a later sync.
+  if (await isServerAgent()) {
+    console.log(`[RecruitScout] Server agent: ${jobs.length} job(s) saved to Supabase; Google Sheets sync skipped (no Google sign-in on the server).`);
+    return;
+  }
+
   const engineSettings = await storage.getSettings();
   const clientsRes = await supabaseClient.getClients();
   const enrolledClients = (clientsRes.data || []) as any[];
@@ -963,9 +971,23 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
 /** Outcome of one queue check, so the popup can say why nothing ran. */
 type PollResult = {
   found: boolean;
-  reason?: 'busy' | 'already-polling' | 'polling-off' | 'no-tasks' | 'error';
+  reason?: 'busy' | 'already-polling' | 'polling-off' | 'no-tasks' | 'error' | 'blocked';
   error?: string;
+  /** With reason 'blocked': when this agent takes tasks again. */
+  retryAt?: string;
 };
+
+/** A bot challenge kept coming back after every recovery attempt on a page. */
+class ScrapeBlockedError extends Error {
+  constructor(public readonly reason: string, pageCount: number) {
+    super(`Blocked by a bot challenge on page ${pageCount} after 3 recovery attempts: ${reason}`);
+    this.name = 'ScrapeBlockedError';
+  }
+}
+
+/** How long an agent stays off the queue after a block, so it does not burn through accounts. */
+const BLOCK_COOLDOWN_MINUTES = 20;
+const BLOCKED_UNTIL_KEY = 'recruitscout_blocked_until';
 
 /**
  * Background Service Worker - Main orchestration hub
@@ -993,6 +1015,9 @@ class ServiceWorker {
 
     // Initialize state manager
     await stateManager.initialize();
+
+    // Server agent: name it and turn polling on before the first queue alarm
+    await applyServerAgentPreset().catch(err => console.warn('[RecruitScout] Server agent preset failed:', err));
 
     // Setup message handlers
     this.setupMessageHandlers();
@@ -1415,7 +1440,7 @@ class ServiceWorker {
     messageRouter.on('FORCE_POLL_QUEUE' as any, async () => {
       const result = await this.pollQueue();
       const counts = result.found ? null : await supabaseClient.getQueueCounts();
-      return { success: true, foundTask: result.found, reason: result.reason, error: result.error, counts };
+      return { success: true, foundTask: result.found, reason: result.reason, error: result.error, retryAt: result.retryAt, counts };
     });
 
     // Google Sheets Sync
@@ -1596,6 +1621,7 @@ class ServiceWorker {
     this.isPollingQueue = true;
     let foundTask = false;
     let lastError: string | undefined;
+    let blockedRetryAt: string | undefined;
     try {
       const state = stateManager.getState();
       if (state.status === 'running') {
@@ -1607,6 +1633,12 @@ class ServiceWorker {
 
       const settings = await storage.getSettings();
       if (!settings.pollingEnabled) return { found: false, reason: 'polling-off' };
+
+      // Cooling down after a block: the same browser and IP would only be blocked again
+      const blockedUntil = (await chrome.storage.local.get(BLOCKED_UNTIL_KEY))[BLOCKED_UNTIL_KEY] as string | undefined;
+      if (blockedUntil && Date.parse(blockedUntil) > Date.now()) {
+        return { found: false, reason: 'blocked', retryAt: blockedUntil };
+      }
 
       const workerId = await this.getActiveWorkerId();
       if (!workerId) return { found: false, reason: 'error', error: 'This agent has no worker ID.' };
@@ -1689,14 +1721,27 @@ class ServiceWorker {
               await supabaseClient.markTaskComplete(queueTask.id, wasAborted);
               if (!wasAborted) await markIndeedSessionHealthy();
             } catch (jobError) {
-              console.error('[RecruitScout] Remote Job Failed:', jobError);
-              await supabaseClient.markTaskComplete(queueTask.id, true);
+              if (jobError instanceof ScrapeBlockedError) {
+                // Not a failed task: put it back for any agent, and keep this one off the queue for a while
+                const retryAt = new Date(Date.now() + BLOCK_COOLDOWN_MINUTES * 60_000).toISOString();
+                console.warn(`[RecruitScout] 🛑 ${jobError.message}. Task "${taskLabel}" goes back to the queue; this agent pauses until ${retryAt}.`);
+                const requeued = await supabaseClient.requeueTask(queueTask.id);
+                if (requeued.error) {
+                  console.error('[RecruitScout] Could not put the blocked task back, marking it failed:', requeued.error);
+                  await supabaseClient.markTaskComplete(queueTask.id, true);
+                }
+                await chrome.storage.local.set({ [BLOCKED_UNTIL_KEY]: retryAt });
+                blockedRetryAt = retryAt;
+              } else {
+                console.error('[RecruitScout] Remote Job Failed:', jobError);
+                await supabaseClient.markTaskComplete(queueTask.id, true);
+              }
             } finally {
               activeClientNameForScraping = null;
               activeClientIdForScraping = null;
             }
 
-            if (this.abortRequested) break;
+            if (this.abortRequested || blockedRetryAt) break;
 
             // Small cooldown boundary to prevent bot blocking between queue iterations
             await new Promise(r => setTimeout(r, 2000));
@@ -1728,6 +1773,7 @@ class ServiceWorker {
       }
       this.isPollingQueue = false;
     }
+    if (blockedRetryAt) return { found: true, reason: 'blocked', retryAt: blockedRetryAt };
     if (foundTask) return { found: true };
     return lastError ? { found: false, reason: 'error', error: lastError } : { found: false, reason: 'no-tasks' };
   }
@@ -2022,6 +2068,8 @@ class ServiceWorker {
     let lastSuccessfulPageCount = 0;
     let consecutiveRetries = 0;
     let nativeClickPending = false;
+    // Set when the content script recognised a bot challenge during the current retries
+    let blockReason: string | null = null;
 
     while (urlToScrape && pageCount < (options.paginationLimit || 50)) {
       // ── IMMEDIATE ABORT CHECK ──────────────────────────────────────────────
@@ -2060,6 +2108,11 @@ class ServiceWorker {
 
         if (!result) {
           extractionFailed = true;
+        } else if (result.blocked) {
+          // Jobs found before the challenge were already saved by the page's checkpoints
+          extractionFailed = true;
+          blockReason = result.reason || 'bot challenge';
+          console.warn(`[RecruitScout] 🛑 Bot challenge on page ${pageCount}: ${blockReason}`);
         }
       } catch (err: any) {
         console.warn(`[RecruitScout] ⚠️ Content extraction failed on page ${pageCount}:`, err);
@@ -2072,6 +2125,7 @@ class ServiceWorker {
         consecutiveRetries++;
         if (consecutiveRetries > 3) {
           console.error(`[RecruitScout] ❌ Exceeded maximum consecutive recovery retries (3) on page ${pageCount}. Halting.`);
+          if (blockReason) throw new ScrapeBlockedError(blockReason, pageCount);
           throw new Error('Scraper halted due to persistent page blocks/connection issues after 3 tab recovery attempts.');
         }
 
@@ -2129,6 +2183,7 @@ class ServiceWorker {
       }
 
       consecutiveRetries = 0; // reset on success
+      blockReason = null;
 
       let pageNewCount = 0;
       if (result && result.jobs && result.jobs.length > 0) {
