@@ -31,3 +31,6 @@ else
     # echo "Already up-to-date. No deployment needed."
     :
 fi
+
+# Server scraping agent: rebuilt when the commit changed, restarted if missing
+"$HOME/RecruitScout-Master/scripts/deploy-agent.sh"
