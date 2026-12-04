@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from'react';
 import { MessageType, ExtensionMessage } from'../shared/types';
+import AgentNameInput from '../shared/AgentNameInput';
 import'./styles/globals.css';
 
 export default function App() {
@@ -225,13 +226,12 @@ export default function App() {
 
  <div className="space-y-1.5">
  <label htmlFor="worker-id" className="text-sm font-medium block">Worker ID</label>
- <input
+ <AgentNameInput
  id="worker-id"
- type="text"
  className="input mono-id"
  placeholder="Name this agent, for example agent-01"
  value={settings.friendName || ''}
- onChange={(e) => updateSetting('friendName', e.target.value)}
+ onCommit={(name) => updateSetting('friendName', name)}
  />
  </div>
 

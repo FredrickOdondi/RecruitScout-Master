@@ -559,6 +559,11 @@ export class SupabaseClient {
    */
   /** A task "running" longer than this was abandoned by its agent (closed browser, crash). */
   static readonly STALE_RUNNING_HOURS = 3;
+  /** Agents ping every 30s while polling is on; one silent this long is offline. */
+  static readonly LIVE_AGENT_MINUTES = 5;
+  /** ActiveAgents rows not pinged for this long are deleted by the next heartbeat. */
+  static readonly FORGET_AGENT_HOURS = 1;
+  private lastAgentPrune = 0;
 
   /**
    * Put abandoned tasks back in the queue: anything still "running" after
@@ -846,6 +851,26 @@ export class SupabaseClient {
     } catch (e) {
       console.error('[Supabase] Heartbeat crash:', e);
     }
+    await this.pruneOldAgents();
+  }
+
+  /**
+   * Deletes agents that have not pinged for FORGET_AGENT_HOURS: browsers that
+   * went away, old random ids, half-typed names. At most once an hour per agent.
+   */
+  private async pruneOldAgents(): Promise<void> {
+    if (Date.now() - this.lastAgentPrune < 3600_000) return;
+    this.lastAgentPrune = Date.now();
+    const cutoff = new Date(Date.now() - SupabaseClient.FORGET_AGENT_HOURS * 3600_000).toISOString();
+    try {
+      await fetch(`${this.baseUrl}/rest/v1/ActiveAgents?last_ping=lt.${encodeURIComponent(cutoff)}`, {
+        method: 'DELETE',
+        headers: { 'apikey': this.apiKey, 'Authorization': `Bearer ${this.apiKey}`, 'Prefer': 'return=minimal' },
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch {
+      // the next prune tries again
+    }
   }
 
   /**
@@ -876,11 +901,12 @@ export class SupabaseClient {
   }
 
   /**
-   * Get active agents for dashboard
+   * Agents online now: pinged within LIVE_AGENT_MINUTES.
    */
   async getActiveAgents(): Promise<SupabaseResponse<any[]>> {
     try {
-      const res = await fetch(`${this.baseUrl}/rest/v1/ActiveAgents?select=*&order=last_ping.desc`, {
+      const since = new Date(Date.now() - SupabaseClient.LIVE_AGENT_MINUTES * 60_000).toISOString();
+      const res = await fetch(`${this.baseUrl}/rest/v1/ActiveAgents?select=*&last_ping=gte.${encodeURIComponent(since)}&order=last_ping.desc`, {
         headers: {
           'apikey': this.apiKey,
           'Authorization': `Bearer ${this.apiKey}`

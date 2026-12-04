@@ -1,6 +1,7 @@
 import React from'react';
 import { MessageType, ExtensionMessage } from'../../shared/types';
 import Footer from '../../shared/Footer';
+import AgentNameInput from '../../shared/AgentNameInput';
 
 interface SettingsTabProps {
  settings: any;
@@ -100,11 +101,10 @@ export default function SettingsTab({ settings, onSettingsUpdate, sendMessage }:
  </label>
 
  <label className="text-sm font-medium text-gray-900 block">Worker ID / agent name (assigned_to)</label>
- <input
- type="text"
+ <AgentNameInput
  placeholder="e.g. Node-A"
  value={settings.friendName ||''}
- onChange={(e) => updateSetting('friendName', e.target.value)}
+ onCommit={(name) => updateSetting('friendName', name)}
  className="w-full bg-white border border-gray-300 rounded-md px-3 py-2 text-sm text-gray-900 focus:border-gray-400 mt-1 shadow-sm"
  />
  </div>

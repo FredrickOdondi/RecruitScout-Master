@@ -424,6 +424,11 @@ var SupabaseClient = class _SupabaseClient {
    */
   /** A task "running" longer than this was abandoned by its agent (closed browser, crash). */
   static STALE_RUNNING_HOURS = 3;
+  /** Agents ping every 30s while polling is on; one silent this long is offline. */
+  static LIVE_AGENT_MINUTES = 5;
+  /** ActiveAgents rows not pinged for this long are deleted by the next heartbeat. */
+  static FORGET_AGENT_HOURS = 1;
+  lastAgentPrune = 0;
   /**
    * Put abandoned tasks back in the queue: anything still "running" after
    * STALE_RUNNING_HOURS goes back to pending and unassigned, the same way
@@ -526,6 +531,25 @@ var SupabaseClient = class _SupabaseClient {
           status: failed ? "failed" : "completed",
           completed_at: (/* @__PURE__ */ new Date()).toISOString()
         })
+      });
+      return { data: res.ok, error: res.ok ? null : `HTTP ${res.status}` };
+    } catch (error) {
+      return { data: null, error: error instanceof Error ? error.message : "Unknown error" };
+    }
+  }
+  /** Puts a task back to pending for any agent, e.g. after this agent was blocked on it. */
+  async requeueTask(taskId) {
+    try {
+      const res = await fetch(`${this.baseUrl}/rest/v1/BulkQueue?id=eq.${encodeURIComponent(taskId)}`, {
+        method: "PATCH",
+        headers: {
+          "apikey": this.apiKey,
+          "Authorization": `Bearer ${this.apiKey}`,
+          "Content-Type": "application/json",
+          "Prefer": "return=minimal"
+        },
+        body: JSON.stringify({ status: "pending", assigned_to: null, started_at: null, completed_at: null }),
+        signal: AbortSignal.timeout(15e3)
       });
       return { data: res.ok, error: res.ok ? null : `HTTP ${res.status}` };
     } catch (error) {
@@ -670,6 +694,24 @@ var SupabaseClient = class _SupabaseClient {
     } catch (e) {
       console.error("[Supabase] Heartbeat crash:", e);
     }
+    await this.pruneOldAgents();
+  }
+  /**
+   * Deletes agents that have not pinged for FORGET_AGENT_HOURS: browsers that
+   * went away, old random ids, half-typed names. At most once an hour per agent.
+   */
+  async pruneOldAgents() {
+    if (Date.now() - this.lastAgentPrune < 36e5) return;
+    this.lastAgentPrune = Date.now();
+    const cutoff = new Date(Date.now() - _SupabaseClient.FORGET_AGENT_HOURS * 36e5).toISOString();
+    try {
+      await fetch(`${this.baseUrl}/rest/v1/ActiveAgents?last_ping=lt.${encodeURIComponent(cutoff)}`, {
+        method: "DELETE",
+        headers: { "apikey": this.apiKey, "Authorization": `Bearer ${this.apiKey}`, "Prefer": "return=minimal" },
+        signal: AbortSignal.timeout(15e3)
+      });
+    } catch {
+    }
   }
   /**
    * MCP relay: claim the oldest pending command for this agent (or for any agent).
@@ -697,11 +739,12 @@ var SupabaseClient = class _SupabaseClient {
     });
   }
   /**
-   * Get active agents for dashboard
+   * Agents online now: pinged within LIVE_AGENT_MINUTES.
    */
   async getActiveAgents() {
     try {
-      const res = await fetch(`${this.baseUrl}/rest/v1/ActiveAgents?select=*&order=last_ping.desc`, {
+      const since = new Date(Date.now() - _SupabaseClient.LIVE_AGENT_MINUTES * 6e4).toISOString();
+      const res = await fetch(`${this.baseUrl}/rest/v1/ActiveAgents?select=*&last_ping=gte.${encodeURIComponent(since)}&order=last_ping.desc`, {
         headers: {
           "apikey": this.apiKey,
           "Authorization": `Bearer ${this.apiKey}`
