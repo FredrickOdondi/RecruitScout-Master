@@ -6,6 +6,7 @@ import { IndeedExtractor } from './extraction/indeed-extractor';
 import { SpanishIndeedExtractor } from './extraction/spanish-indeed-extractor';
 import { TrovolavoroExtractor } from './extraction/trovolavoro-extractor';
 import { ClickThroughExtractor } from './extraction/click-extractor';
+import { detectChallenge } from './challenge-detector';
 import { SalaryParser } from './extraction/salary-parser';
 import { NLPExtractor } from './extraction/nlp-extractor';
 import { JobData, ExtensionMessage, MessageType } from '../shared/types';
@@ -143,11 +144,24 @@ class ContentScript {
     this.isExtracting = true;
 
     try {
+      // A bot challenge instead of job listings: report it, don't call it an empty page
+      const challengeBefore = detectChallenge(0);
+      if (challengeBefore) {
+        console.warn(`[RecruitScout] 🛑 Bot challenge on ${window.location.href}: ${challengeBefore}`);
+        return { success: false, blocked: true, reason: challengeBefore, count: 0, jobs: [] };
+      }
+
       // Extract jobs using multiple strategies
       const jobs = await this.extractJobs(mode, options);
 
       // Enhance jobs with additional data
-      const enhancedJobs = await this.enhanceJobs(jobs);
+      const { jobs: enhancedJobs, blocked } = await this.enhanceJobs(jobs);
+
+      // A challenge appeared while opening job cards. What was found is already
+      // saved (ADD_JOBS checkpoints); the page gets retried.
+      if (blocked) {
+        return { success: false, blocked: true, reason: blocked, count: enhancedJobs.length, jobs: enhancedJobs };
+      }
 
       // We no longer blindly send ADD_JOBS here to avoid the race condition.
       // The background service worker will await the 'jobs' array returned below.
@@ -233,8 +247,8 @@ class ContentScript {
   /**
    * Enhance jobs with additional data
    */
-  private async enhanceJobs(jobs: JobData[]): Promise<JobData[]> {
-    let enhancedJobs = jobs.map(job => {
+  private async enhanceJobs(jobs: JobData[]): Promise<{ jobs: JobData[]; blocked: string | null }> {
+    const enhancedJobs = jobs.map(job => {
       const enhanced = { ...job };
 
       // Parse salary if not already present
@@ -266,10 +280,10 @@ class ContentScript {
 
     // Deep scrape indeed right panes if on generic listings page
     if (window.location.hostname.includes('indeed.') && !this.pageMonitor.isDetailPage()) {
-      enhancedJobs = await ClickThroughExtractor.enrichWithDescriptions(enhancedJobs);
+      return await ClickThroughExtractor.enrichWithDescriptions(enhancedJobs);
     }
 
-    return enhancedJobs;
+    return { jobs: enhancedJobs, blocked: enhancedJobs.length === 0 ? detectChallenge(0) : null };
   }
 
   /**

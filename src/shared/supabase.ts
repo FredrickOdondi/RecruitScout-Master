@@ -683,6 +683,26 @@ export class SupabaseClient {
     }
   }
 
+  /** Puts a task back to pending for any agent, e.g. after this agent was blocked on it. */
+  async requeueTask(taskId: string): Promise<SupabaseResponse<boolean>> {
+    try {
+      const res = await fetch(`${this.baseUrl}/rest/v1/BulkQueue?id=eq.${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        headers: {
+          'apikey': this.apiKey,
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify({ status: 'pending', assigned_to: null, started_at: null, completed_at: null }),
+        signal: AbortSignal.timeout(15000),
+      });
+      return { data: res.ok, error: res.ok ? null : `HTTP ${res.status}` };
+    } catch (error) {
+      return { data: null, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  }
+
   /**
    * Get queue status for dashboard
    */
