@@ -2125,6 +2125,7 @@ class ServiceWorker {
       let result: any = null;
       let extractionFailed = false;
       let signedOut = false;
+      let challenged = false;
 
       try {
         // With a stored account loaded, the page must be signed in
@@ -2142,6 +2143,7 @@ class ServiceWorker {
         } else if (result.blocked) {
           // Jobs found before the challenge were already saved by the page's checkpoints
           extractionFailed = true;
+          challenged = true;
           blockReason = result.reason || 'bot challenge';
           console.warn(`[RecruitScout] 🛑 Bot challenge on page ${pageCount}: ${blockReason}`);
         }
@@ -2188,8 +2190,12 @@ class ServiceWorker {
           const rotated = await rotateIndeedSession(`Signed out on page ${pageCount}: the stored cookies no longer log in (${recoveryUrl})`, true);
           if (!rotated) throw new NoIndeedAccountError('Every free Indeed account is signed out, blocked or in use');
           console.log('[RecruitScout] 🔄 Recovery: switched to the next Indeed account.');
+        } else if (challenged) {
+          // A bot challenge is about this browser and IP, not the account:
+          // switching accounts would only get good accounts blocked
+          console.log('[RecruitScout] 🔄 Recovery: bot challenge — retrying in a fresh tab with the same account.');
         } else if (url.includes('indeed.')) {
-          const rotated = await rotateIndeedSession(`Blocked on page ${pageCount}: ${recoveryUrl}`);
+          const rotated = await rotateIndeedSession(`Page ${pageCount} failed to load or answer: ${recoveryUrl}`);
           if (rotated) console.log('[RecruitScout] 🔄 Recovery: switched to another Indeed account.');
         }
         console.log(`[RecruitScout] 🔄 Recovery: Closing blocked tab ID ${tabId}...`);
