@@ -6,15 +6,16 @@ dashboard and MCP it is one more agent, under the name you give it.
 
 ## On the VPS
 
-Every deploy (push to `main`) builds and restarts the agent next to the
-dashboard. Its settings are in `~/recruitscout-agent.env`, which the first
-deploy creates with `AGENT_NAME=server-1`. Edit it, then redeploy (the file
-is read when the container is created, so a plain restart does not pick it up):
+`scripts/deploy-agent.sh` builds and starts it. The VPS cron
+(`scripts/autodeploy.sh`, every 5 minutes) runs it after each pull of `main`,
+and so does the GitHub deploy workflow. Settings are in
+`~/recruitscout-agent.env`, created on the first run with
+`AGENT_NAME=server-1`:
 
 ```sh
 AGENT_NAME=server-1
 # Optional:
-# AGENT_ENABLED=false                  # keep the agent stopped on deploys
+# AGENT_ENABLED=false                  # stop it and keep it stopped
 # AGENT_START_POLLING=false            # start with polling off; turn it on from the dashboard
 # PROXY_SERVER=http://host:port        # residential/ISP proxy (no user:password in this flag)
 # AGENT_LANG=it-IT
@@ -22,8 +23,9 @@ AGENT_NAME=server-1
 # CHROMIUM_NO_SANDBOX=1                # only if Chromium will not start without it
 ```
 
-To stop it now: `docker rm -f recruitscout-agent`, and set
-`AGENT_ENABLED=false` so the next deploy does not start it again.
+The file is read when the container is created. After editing it, run
+`docker rm -f recruitscout-agent`; the next cron run starts it again with the
+new settings (or run `scripts/deploy-agent.sh` yourself).
 
 ## What it does on start
 
