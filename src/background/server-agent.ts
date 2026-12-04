@@ -15,6 +15,32 @@ export interface ServerAgentConfig {
   agentName: string;
   /** Whether polling is switched on the first time the preset is applied. */
   startPolling: boolean;
+  /** Minutes after a queue task finishes before it goes back to pending; 0 = off. */
+  requeueAfterMinutes: number;
+  /** Most tabs the agent's Chromium may have open. */
+  maxTabs: number;
+}
+
+export const DEFAULT_REQUEUE_AFTER_MINUTES = 60;
+export const DEFAULT_MAX_TABS = 3;
+
+function wholeNumber(value: unknown, fallback: number, min: number): number {
+  const n = typeof value === 'number' ? value : Number.NaN;
+  return Number.isInteger(n) && n >= min ? n : fallback;
+}
+
+/** Turns server-agent.json into a config, or null when it names no agent. */
+export function parseServerAgentConfig(raw: any): ServerAgentConfig | null {
+  const agentName = typeof raw?.agentName === 'string' ? raw.agentName.trim() : '';
+  if (!agentName) return null;
+  const requeue = wholeNumber(raw.requeueAfterMinutes, DEFAULT_REQUEUE_AFTER_MINUTES, 0);
+  return {
+    agentName,
+    startPolling: raw.startPolling !== false,
+    // 0 is off; anything shorter than 5 minutes would loop on tasks that finish at once
+    requeueAfterMinutes: requeue === 0 ? 0 : Math.max(5, requeue),
+    maxTabs: wholeNumber(raw.maxTabs, DEFAULT_MAX_TABS, 1),
+  };
 }
 
 /** Set once polling has been switched on, so a later stop from the dashboard survives restarts. */
@@ -29,10 +55,7 @@ export function getServerAgentConfig(): Promise<ServerAgentConfig | null> {
       try {
         const res = await fetch(chrome.runtime.getURL('server-agent.json'), { cache: 'no-store' });
         if (!res.ok) return null;
-        const raw = await res.json();
-        const agentName = typeof raw?.agentName === 'string' ? raw.agentName.trim() : '';
-        if (!agentName) return null;
-        return { agentName, startPolling: raw.startPolling !== false };
+        return parseServerAgentConfig(await res.json());
       } catch {
         return null;
       }

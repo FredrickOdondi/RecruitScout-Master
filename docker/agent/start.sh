@@ -17,6 +17,23 @@ case "$START_POLLING" in
   *) echo "AGENT_START_POLLING must be true or false." >&2; exit 1 ;;
 esac
 
+# Finished (completed or failed) queue tasks go back to pending this many
+# minutes after they finish, so the agent keeps scraping until it is stopped.
+# 0 turns it off (the daily reset at midnight UTC still runs).
+REQUEUE_AFTER="${REQUEUE_AFTER_MINUTES:-60}"
+case "$REQUEUE_AFTER" in
+  ''|*[!0-9]*) echo "REQUEUE_AFTER_MINUTES must be a whole number of minutes (0 = off)." >&2; exit 1 ;;
+esac
+if [ "$REQUEUE_AFTER" -ne 0 ] && [ "$REQUEUE_AFTER" -lt 5 ]; then
+  echo "REQUEUE_AFTER_MINUTES must be 0 (off) or at least 5." >&2; exit 1
+fi
+
+# Most tabs Chromium may have open; the oldest extra tabs are closed
+MAX_TABS="${MAX_TABS:-3}"
+case "$MAX_TABS" in
+  ''|*[!0-9]*|0) echo "MAX_TABS must be a whole number, at least 1." >&2; exit 1 ;;
+esac
+
 SCREEN="${SCREEN_SIZE:-1366x768}"
 PROFILE_DIR=/data/profile
 mkdir -p "$PROFILE_DIR"
@@ -26,7 +43,8 @@ mkdir -p "$PROFILE_DIR"
 rm -f "$PROFILE_DIR"/SingletonLock "$PROFILE_DIR"/SingletonCookie "$PROFILE_DIR"/SingletonSocket
 
 # Read by src/background/server-agent.ts
-printf '{"agentName":"%s","startPolling":%s}\n' "$AGENT_NAME" "$START_POLLING" > /ext/server-agent.json
+printf '{"agentName":"%s","startPolling":%s,"requeueAfterMinutes":%s,"maxTabs":%s}\n' \
+  "$AGENT_NAME" "$START_POLLING" "$REQUEUE_AFTER" "$MAX_TABS" > /ext/server-agent.json
 
 # Virtual screen. A real (non-headless) window looks like a normal browser to
 # Cloudflare; headless Chrome announces itself as HeadlessChrome.

@@ -18,6 +18,8 @@ AGENT_NAME=server-1
 # AGENT_ENABLED=false                  # stop it and keep it stopped
 # AGENT_START_POLLING=false            # start with polling off; turn it on from the dashboard
 # PROXY_SERVER=http://host:port        # residential/ISP proxy (no user:password in this flag)
+# REQUEUE_AFTER_MINUTES=60             # finished/failed tasks go back to pending this long after they end (0 = off, min 5)
+# MAX_TABS=3                           # most tabs Chromium keeps open; the oldest extras are closed
 # AGENT_LANG=it-IT
 # VNC_PASSWORD=...                     # watch the browser: ssh -L 5900:127.0.0.1:5900 <vps>
 # CHROMIUM_NO_SANDBOX=1                # only if Chromium will not start without it

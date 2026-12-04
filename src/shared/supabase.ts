@@ -782,6 +782,35 @@ export class SupabaseClient {
   }
 
   /**
+   * Puts completed and failed BulkQueue tasks that finished more than
+   * olderThanMinutes ago back to pending (tasks with no finish time count as
+   * old). Returns how many went back.
+   */
+  async requeueFinishedTasks(olderThanMinutes: number): Promise<SupabaseResponse<number>> {
+    try {
+      await this.releaseStaleTasks();
+      const cutoff = new Date(Date.now() - olderThanMinutes * 60_000).toISOString();
+      const filter = `status=in.(completed,failed)&or=(completed_at.is.null,completed_at.lt.${encodeURIComponent(cutoff)})&select=id`;
+      const res = await fetch(`${this.baseUrl}/rest/v1/BulkQueue?${filter}`, {
+        method: 'PATCH',
+        headers: {
+          'apikey': this.apiKey,
+          'Authorization': `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=representation',
+        },
+        body: JSON.stringify({ status: 'pending', assigned_to: null, started_at: null, completed_at: null }),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!res.ok) return { data: null, error: `HTTP ${res.status}` };
+      const rows = await res.json();
+      return { data: Array.isArray(rows) ? rows.length : 0, error: null };
+    } catch (error) {
+      return { data: null, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  }
+
+  /**
    * Delete a specific queue task
    */
   async deleteQueueTask(id: string): Promise<SupabaseResponse<{ deleted: boolean }>> {
