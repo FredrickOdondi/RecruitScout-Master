@@ -897,6 +897,8 @@ type AgentPause = { until: string; reason: 'blocked' | 'no-account' };
 class ServiceWorker {
   private isInstalled = false;
   private currentTabId: number | null = null;
+  /** The pause last reported in the log, so each pause is logged once. */
+  private loggedPauseUntil: string | null = null;
   private extractionInterval: number | null = null;
   // Instant abort flag — set synchronously so every await checkpoint sees it immediately
   private abortRequested = false;
@@ -1579,7 +1581,19 @@ class ServiceWorker {
       // again) or while no Indeed account is free
       const pause = (await chrome.storage.local.get(PAUSED_KEY))[PAUSED_KEY] as AgentPause | undefined;
       if (pause && Date.parse(pause.until) > Date.now()) {
+        // Said once per pause, so the log shows why no task is taken
+        if (this.loggedPauseUntil !== pause.until) {
+          this.loggedPauseUntil = pause.until;
+          const minutesLeft = Math.ceil((Date.parse(pause.until) - Date.now()) / 60_000);
+          const why = pause.reason === 'blocked' ? 'after a block' : 'waiting for a free Indeed account';
+          console.log(`[RecruitScout] ⏸️ Agent paused ${why} until ${pause.until} (${minutesLeft} min left); not taking queue tasks.`);
+        }
         return { found: false, reason: pause.reason, retryAt: pause.until };
+      }
+      if (pause) {
+        console.log(`[RecruitScout] ▶️ Pause (${pause.reason}) ended at ${pause.until}; taking queue tasks again.`);
+        this.loggedPauseUntil = null;
+        await chrome.storage.local.remove(PAUSED_KEY);
       }
 
       const workerId = await this.getActiveWorkerId();
