@@ -1,6 +1,7 @@
 import { JobData } from '../../shared/types';
 import { extractText } from '../../shared/utils';
 import { detectChallenge } from '../challenge-detector';
+import { fetchJobPageDescription } from './job-page-description';
 
 export interface ClickThroughResult {
     jobs: JobData[];
@@ -30,6 +31,21 @@ export class ClickThroughExtractor {
         const clickables = Array.from(document.querySelectorAll('li.css-5lfssm, a.jcs-JobTitle, .job_seen_beacon, .jobsearch-SerpJobCard'));
 
         let blocked: string | null = null;
+        // Whether clicking a card shows its description in the job panel. When it
+        // does not (the panel stays the same) but the job page has it, the rest of
+        // the page's jobs are read from their job pages without clicking.
+        let panelWorks: boolean | null = null;
+
+        const saveDescription = async (job: JobData, text: string, from: string) => {
+            job.description = text;
+            console.log(`[RecruitScout] Successfully extracted ${text.length} characters for "${job.title}" (${from})`);
+            // Incremental Checkpoint Stream
+            try {
+                await new Promise(resolve => {
+                    chrome.runtime.sendMessage({ type: 'ADD_JOBS', payload: [job] }, resolve);
+                });
+            } catch (e) { console.log('Incremental save failed for job', job.title, e); }
+        };
 
         for (let i = 0; i < clickables.length; i++) {
             // A challenge took over the page or the job panel: stop clicking, report it
@@ -60,6 +76,20 @@ export class ClickThroughExtractor {
 
                 if (matchedJob) {
                     processedJobIds.add(matchedJob.id);
+
+                    if (panelWorks === false) {
+                        // Human-like pause between jobs, then the job page itself
+                        await new Promise(r => setTimeout(r, Math.floor(Math.random() * 1500) + 1000));
+                        const page = await fetchJobPageDescription(matchedJob.url);
+                        if ('description' in page) await saveDescription(matchedJob, page.description, 'job page');
+                        else if ('blocked' in page) {
+                            blocked = page.blocked;
+                            console.warn(`[RecruitScout] 🛑 Bot challenge on the job page of "${matchedJob.title}": ${blocked}`);
+                            break;
+                        } else console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}`);
+                        continue;
+                    }
+
                     console.log(`[RecruitScout] Clicking job: "${matchedJob.title}" to extract full description...`);
 
                     // Click the card
@@ -148,17 +178,24 @@ export class ClickThroughExtractor {
 
                     // Accept the best text we found (even if it's shorter than 400, it's the best available)
                     if (bestText && bestText.length > 20) {
-                        matchedJob.description = bestText;
-                        console.log(`[RecruitScout] Successfully extracted ${bestText.length} characters for "${matchedJob.title}"`);
-                        
-                        // Incremental Checkpoint Stream
-                        try {
-                            await new Promise(resolve => {
-                                chrome.runtime.sendMessage({ type: 'ADD_JOBS', payload: [matchedJob] }, resolve);
-                            });
-                        } catch(e) { console.log('Incremental save failed for job', matchedJob.title, e); }
+                        panelWorks = true;
+                        await saveDescription(matchedJob, bestText, 'job panel');
                     } else {
-                        console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${describeJobPane()}`);
+                        // The panel showed nothing for this job: read its job page instead
+                        const page = await fetchJobPageDescription(matchedJob.url);
+                        if ('description' in page) {
+                            if (panelWorks === null) {
+                                panelWorks = false;
+                                console.warn(`[RecruitScout] ⚠️ The job panel does not show descriptions here (${describeJobPane()}); reading the rest from their job pages.`);
+                            }
+                            await saveDescription(matchedJob, page.description, 'job page');
+                        } else if ('blocked' in page) {
+                            blocked = page.blocked;
+                            console.warn(`[RecruitScout] 🛑 Bot challenge on the job page of "${matchedJob.title}": ${blocked}`);
+                            break;
+                        } else {
+                            console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}; ${describeJobPane()}`);
+                        }
                     }
                 }
             } catch (err) {
