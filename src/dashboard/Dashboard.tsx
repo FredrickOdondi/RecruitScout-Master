@@ -801,7 +801,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
   </div>
   </header>
 
-  <div className={`flex-1 min-h-0 ${activeTab === 'assistant' || activeTab === 'graph' || activeTab === 'leads' || activeTab === 'leads-flow' || activeTab === 'supabase' || activeTab === 'blue' ? 'overflow-hidden p-0 flex flex-col' : 'overflow-y-auto p-4 md:p-6 lg:p-8'}`}>
+  <div className={`flex-1 min-h-0 ${activeTab === 'assistant' || activeTab === 'graph' || activeTab === 'leads' || activeTab === 'leads-flow' || activeTab === 'blue' ? 'overflow-hidden p-0 flex flex-col' : 'overflow-y-auto p-4 md:p-6 lg:p-8'}`}>
 
  {activeTab === 'assistant' && (
   <Lazy><AssistantTab sendMessage={bridgeSendMessage} focusNonce={assistantFocusNonce} onNavigate={(v) => setActiveTab(v)} /></Lazy>
