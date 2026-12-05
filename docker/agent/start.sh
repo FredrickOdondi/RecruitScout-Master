@@ -42,6 +42,13 @@ mkdir -p "$PROFILE_DIR"
 # one still open on another computer and refuse to start
 rm -f "$PROFILE_DIR"/SingletonLock "$PROFILE_DIR"/SingletonCookie "$PROFILE_DIR"/SingletonSocket
 
+# Chromium keeps the extension's background script in the profile and, with
+# the version unchanged (1.0.0), went on running the first build it saw: every
+# deploy after that changed only the page scripts. Dropping the cache makes it
+# load the background script of this image; settings, cookies and the
+# extension's storage live elsewhere in the profile and stay.
+rm -rf "$PROFILE_DIR/Default/Service Worker"
+
 # Read by src/background/server-agent.ts
 printf '{"agentName":"%s","startPolling":%s,"requeueAfterMinutes":%s,"maxTabs":%s}\n' \
   "$AGENT_NAME" "$START_POLLING" "$REQUEUE_AFTER" "$MAX_TABS" > /ext/server-agent.json
