@@ -18,6 +18,7 @@ import {
 import { applyServerAgentPreset, isServerAgent, getServerAgentConfig } from './server-agent';
 import { tabsToClose } from './tab-limit';
 import { jobId } from '../shared/job-id';
+import { chooseCompanyDomain, domainMatchesCompany, sameCompanyName } from './company-domain';
 import { searchBaseUrl, isIndeedAccountSite } from './search-site';
 
 function hostOf(url: string): string {
@@ -257,77 +258,54 @@ async function fetchDomainFromLinkedIn(companyName: string): Promise<string> {
 const SUPABASE_URL = SHARED_SUPABASE_URL;
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyAgCiAgICAicm9sZSI6ICJhbm9uIiwKICAgICJpc3MiOiAic3VwYWJhc2UtZGVtbyIsCiAgICAiaWF0IjogMTY0MTc2OTIwMCwKICAgICJleHAiOiAxNzk5NTM1NjAwCn0.dc_X5iR_VP_qT0zsiyj_I_OZ2T9FtRU2BBNWN8Bu4GE';
 
+/** Legal forms a stored name may carry that the scraped name lacks, or the other way round. */
+const DBASE_NAME_FORMS = ['srl', 's.r.l.', 'spa', 's.p.a.', 'srls', 'snc', 'sas', 'ltd', 'limited', 'inc', 'gmbh', 'sa', 's.a.', 'sl', 's.l.'];
+
+/**
+ * The company's website from the "Dbase - 24/6/26" table (17.9 M companies),
+ * or ''. Looks the name up with and without its legal form through the
+ * dbase_lookup function (indexed: milliseconds, where ilike took 5 s and timed
+ * out), and takes the first stored row with this company's name whose domain
+ * is the company name, else the original data's row for the exact name.
+ */
 async function fetchDomainFromSupabase(companyName: string): Promise<string> {
   if (!companyName) return '';
   const cacheKey = `supa:${companyName}`;
   const cached = _domainCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  // Helper: fire a single query against the Dbase table and return domain or ''
-  const queryDbase = async (filterValue: string): Promise<string> => {
-    try {
-      // Table name URL-encoded: "Dbase - 24/6/26" -> "Dbase%20-%2024%2F6%2F26"
-      const url = `${SUPABASE_URL}/rest/v1/Dbase%20-%2024%2F6%2F26` +
-        `?select=Company%20Website` +
-        `&Company%20Name=ilike.${filterValue}` +
-        `&limit=1`;
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'apikey': SUPABASE_ANON_KEY,
-          'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-          'Accept': 'application/json',
-        },
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!response.ok) return '';
-      const data = await response.json();
-      if (!Array.isArray(data) || data.length === 0) return '';
-      const website = data[0]['Company Website'] as string | undefined;
-      if (!website) return '';
-      return extractDomainFromUrl(website.startsWith('http') ? website : `https://${website}`);
-    } catch {
-      return '';
-    }
-  };
+  const normalized = normalizeCompanyName(companyName);
+  const names = [...new Set([companyName, normalized, ...DBASE_NAME_FORMS.map(f => `${normalized} ${f}`)].filter(Boolean))];
 
   try {
-    const normalized = normalizeCompanyName(companyName);
-
-    // Pass 1: Exact case-insensitive match on the original company name
-    // e.g. "Esseci Studi e Consulenze Srl" -> ilike."Esseci Studi e Consulenze Srl"
-    let domain = await queryDbase(encodeURIComponent(companyName));
-    if (domain) {
-      console.log(`[RecruitScout Dbase] ${companyName}: exact match -> ${domain}`);
-      _domainCache.set(cacheKey, domain);
-      return domain;
-    }
-
-    // Pass 2: Trailing wildcard match on normalized name (strips Srl, SpA, Inc, GmbH etc.)
-    // Matches e.g. "Esseci Studi e Consulenze" against DB row "Esseci Studi e Consulenze S.r.l."
-    if (normalized && normalized !== companyName) {
-      domain = await queryDbase(`${encodeURIComponent(normalized)}*`);
-      if (domain) {
-        console.log(`[RecruitScout Dbase] ${companyName}: normalized match -> ${domain}`);
-        _domainCache.set(cacheKey, domain);
-        return domain;
+    const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/dbase_lookup`, {
+      method: 'POST',
+      headers: {
+        'apikey': SUPABASE_ANON_KEY,
+        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify({ p_names: names }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.ok) {
+      const rows: { company_name: string; website: string; original: boolean }[] = await response.json();
+      const candidates = (Array.isArray(rows) ? rows : [])
+        .filter(r => sameCompanyName(r.company_name || '', companyName))
+        .map(r => ({ ...r, domain: extractDomainFromUrl(r.website.startsWith('http') ? r.website : `https://${r.website}`) }))
+        .filter(r => r.domain);
+      const pick = candidates.find(r => domainMatchesCompany(r.domain, companyName))
+        || candidates.find(r => r.original && r.company_name.toLowerCase() === companyName.toLowerCase());
+      if (pick) {
+        console.log(`[RecruitScout Dbase] ${companyName}: "${pick.company_name}" -> ${pick.domain}`);
+        _domainCache.set(cacheKey, pick.domain);
+        return pick.domain;
       }
+      console.log(`[RecruitScout Dbase] ${companyName}: no stored website for this name (${rows.length} row(s) checked)`);
+    } else {
+      console.warn(`[RecruitScout Dbase] ${companyName}: lookup failed (HTTP ${response.status})`);
     }
-
-    // Pass 3: Prefix/fuzzy match using wildcards on normalized name
-    // e.g. "Esseci Studi" -> ilike.Esseci%20Studi*
-    // Only run if the search term is long enough to avoid accidental false positives
-    const searchTerm = normalized || companyName;
-    if (searchTerm.length >= 5) {
-      domain = await queryDbase(`${encodeURIComponent(searchTerm)}*`);
-      if (domain) {
-        console.log(`[RecruitScout Dbase] ${companyName}: fuzzy match -> ${domain}`);
-        _domainCache.set(cacheKey, domain);
-        return domain;
-      }
-    }
-
-    console.log(`[RecruitScout Dbase] ${companyName}: no match in any pass`);
   } catch (e: any) {
     console.warn(`[RecruitScout Dbase] ${companyName}: lookup skipped (${e?.name || e?.message || 'offline'})`);
   }
@@ -434,8 +412,9 @@ async function fetchDomainFromSearchEngine(companyName: string, location?: strin
         } catch { return false; }
       });
 
-      if (validUrls.length > 0) {
-        const domain = extractDomainFromUrl(validUrls[0]);
+      // The first result whose domain is the company's name, not just the first result
+      const domain = validUrls.map(u => extractDomainFromUrl(u)).find(d => d && domainMatchesCompany(d, companyName)) || '';
+      {
         if (domain) {
           console.log(`[RecruitScout Search Engine] ${companyName}: found -> ${domain}`);
           _domainCache.set(cacheKey, domain);
@@ -453,105 +432,19 @@ async function fetchDomainFromSearchEngine(companyName: string, location?: strin
 }
 
 
-const STOP_WORDS = new Set(['the', 'and', 'for', 'group', 'services', 'company', 'inc', 'llc', 'corp', 'ltd', 'spa', 'srl']);
-
-/** Compute word-overlap similarity between two company names (0–1) */
-function nameSimilarity(a: string, b: string): number {
-  if (!a || !b) return 0;
-  const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(w => w.length > 1 && !STOP_WORDS.has(w));
-  const wordsA = new Set(normalize(a));
-  const wordsB = new Set(normalize(b));
-  if (wordsA.size === 0 || wordsB.size === 0) return 0;
-  const common = [...wordsA].filter(w => wordsB.has(w)).length;
-  return common / Math.max(wordsA.size, wordsB.size);
-}
-
-/** Validate domain using safety check (no network requests - bypasses CORS) */
-async function validateDomain(domain: string, companyName: string): Promise<boolean> {
-  if (!domain || !companyName) return false;
-  const cacheKey = `safety:${domain}:${companyName}`;
-  const cached = _domainCache.get(cacheKey);
-  if (cached !== undefined) return cached === '1';
-
-  // Safety check: domain name should contain company name
-  // Remove common TLDs and extract the core domain name
-  let domainCore = domain
-    .replace(/\.(com|it|net|org|io|co|uk|eu|us|de|fr|es|pt|br|mx|ar|cl|pe|co\.uk|com\.au)$/i, '')
-    .toLowerCase();
-
-  // Extract words from company name (for multi-word names like "VOG PRODUCTS")
-  const companyWords = companyName.toLowerCase()
-    .replace(/[^a-z0-9\s]/g, '') // Keep letters, numbers, and spaces
-    .split(/\s+/)
-    .filter(word => word.length > 1 && !STOP_WORDS.has(word)); // Filter out short and stop words
-
-  // Check if domain contains any significant company word
-  // Use original domain with hyphens preserved for word comparison
-  let foundMatch = false;
-  for (const word of companyWords) {
-    // Direct match (domainCore equals word)
-    if (domainCore === word) {
-      foundMatch = true;
-      break;
-    }
-    // Strict containment (only for longer significant words)
-    if (word.length >= 4 && domainCore.includes(word)) {
-      foundMatch = true;
-      break;
-    }
-  }
-
-  if (!foundMatch && companyWords.length > 0) {
-    const joined = companyWords.join('');
-    if (domainCore === joined || domainCore.startsWith(joined) || joined.startsWith(domainCore)) {
-      foundMatch = true;
-    }
-  }
-
-  _domainCache.set(cacheKey, foundMatch ? '1' : '0');
-  return foundMatch;
-}
-
 /**
- * Core resolver: run Clearbit + Wikidata in PARALLEL, cross-validate,
- * optionally confirm with HEAD request. Returns best domain or ''.
+ * Core resolver: Clearbit and Wikidata in parallel; company-domain.ts decides
+ * which answer, if any, is this company's website.
  */
 async function resolveCompanyDomain(companyName: string): Promise<string> {
-  const [clearbitResult, wikidataDomain] = await Promise.all([
+  const [clearbit, wikidata] = await Promise.all([
     fetchDomainFromClearbit(companyName),
     fetchDomainFromWikidata(companyName),
   ]);
-
-  const { domain: clearbitDomain, matchedName } = clearbitResult;
-  const similarity = nameSimilarity(companyName, matchedName);
-  const clearbitConfident = !!clearbitDomain && similarity >= 0.45;
-
-  console.log(`[RecruitScout] ${companyName}: clearbit="${clearbitDomain}"(sim=${similarity.toFixed(2)}) wikidata="${wikidataDomain}"`);
-
-  let winner = '';
-
-  if (clearbitConfident && wikidataDomain) {
-    if (clearbitDomain === wikidataDomain) {
-      winner = clearbitDomain;
-      console.log(`[RecruitScout] ${companyName}: ✅ both agree -> ${winner}`);
-    } else {
-      winner = wikidataDomain;
-      console.log(`[RecruitScout] ${companyName}: ⚖️ disagreement, trusting Wikidata -> ${winner}`);
-    }
-  } else if (wikidataDomain) {
-    winner = wikidataDomain;
-    console.log(`[RecruitScout] ${companyName}: 📖 Wikidata only -> ${winner}`);
-  } else if (clearbitConfident) {
-    winner = clearbitDomain;
-    console.log(`[RecruitScout] ${companyName}: 🔵 Clearbit confident -> ${winner}`);
-  } else if (clearbitDomain) {
-    console.log(`[RecruitScout] ${companyName}: ⚠️ Clearbit low confidence, validating ${clearbitDomain}...`);
-    const valid = await validateDomain(clearbitDomain, companyName);
-    winner = valid ? clearbitDomain : '';
-    console.log(`[RecruitScout] ${companyName}: SAFETY CHECK -> ${valid ? 'accepted' : 'rejected'}`);
-  }
-
-  return winner;
+  console.log(`[RecruitScout] ${companyName}: clearbit="${clearbit.domain}" (${clearbit.matchedName || '-'}) wikidata="${wikidata}"`);
+  const choice = chooseCompanyDomain(companyName, { clearbit, wikidata });
+  console.log(`[RecruitScout] ${companyName}: ${choice.domain ? `✅ ${choice.domain}` : '❌ no trusted domain'} — ${choice.why}`);
+  return choice.domain;
 }
 
 /** Fire-and-forget: upsert a newly resolved domain into the Dbase - 24/6/26 table so the DB grows over time */

@@ -157,6 +157,8 @@ export class ClickThroughExtractor {
                                 chrome.runtime.sendMessage({ type: 'ADD_JOBS', payload: [matchedJob] }, resolve);
                             });
                         } catch(e) { console.log('Incremental save failed for job', matchedJob.title, e); }
+                    } else {
+                        console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${describeJobPane()}`);
                     }
                 }
             } catch (err) {
@@ -172,4 +174,27 @@ export class ClickThroughExtractor {
         console.log('[RecruitScout] Automated click-through extraction completed.');
         return { jobs: jobsCopy, blocked };
     }
+}
+
+/**
+ * What the page shows where the description should be, for the log when none
+ * was found: the URL, which description elements exist, and each frame.
+ */
+function describeJobPane(): string {
+    const selectors = ['#jobDescriptionText', '.jobsearch-jobDescriptionText', '[data-testid="job-description-container"]',
+        '.jobsearch-ViewJobLayout-description', '.jobsearch-JobComponent-description', '#vjs-container', '.jobsearch-RightPane'];
+    const found = (doc: Document) => selectors
+        .map(sel => { const el = doc.querySelector(sel); return el ? `${sel}(${(el.textContent || '').trim().length})` : ''; })
+        .filter(Boolean).join(' ') || 'none';
+    const frames = Array.from(document.querySelectorAll('iframe')).map((f, i) => {
+        const src = (f.getAttribute('src') || '').slice(0, 80);
+        try {
+            const doc = f.contentDocument;
+            if (!doc) return `#${i} ${f.id || '-'} ${src} (no document)`;
+            return `#${i} ${f.id || '-'} ${src} title="${doc.title.slice(0, 40)}" body=${(doc.body?.innerText || '').length} found=${found(doc)}`;
+        } catch {
+            return `#${i} ${f.id || '-'} ${src} (other origin)`;
+        }
+    });
+    return `url=${location.pathname}${location.search.slice(0, 60)} width=${window.innerWidth} found=${found(document)} frames=[${frames.join(' | ')}]`;
 }
