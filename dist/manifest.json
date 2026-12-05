@@ -66,7 +66,7 @@
   "content_scripts": [
     {
       "js": [
-        "assets/index.ts-loader-DxubQ9BK.js"
+        "assets/index.ts-loader-NsBcxNJV.js"
       ],
       "matches": [
         "https://www.linkedin.com/*",
@@ -158,7 +158,7 @@
         "assets/constants-AKs684Q6.js",
         "assets/utils-BoRHZLol.js",
         "assets/types-vQi72Nb9.js",
-        "assets/index.ts-ZWE6NXR7.js"
+        "assets/index.ts-C-LFp0Co.js"
       ],
       "use_dynamic_url": false
     }
