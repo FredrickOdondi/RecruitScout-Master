@@ -41,6 +41,7 @@ if [ -z "$(docker ps -aq -f "name=^${NAME}$")" ]; then
   docker run -d --name "$NAME" --restart unless-stopped \
     --env-file "$ENV_FILE" \
     --shm-size=1g --memory=2g \
+    --log-opt max-size=20m --log-opt max-file=3 \
     -p 127.0.0.1:5900:5900 \
     -v recruitscout-agent-profile:/data \
     "$NAME" >/dev/null \

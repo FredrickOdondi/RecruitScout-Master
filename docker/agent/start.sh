@@ -71,6 +71,9 @@ if [ -n "${VNC_PASSWORD:-}" ]; then
   x11vnc -display :99 -forever -shared -rfbport 5900 -rfbauth "$HOME/.vncpass" -quiet -bg -o "$HOME/x11vnc.log"
 fi
 
+# --enable-logging sends the extension's console messages ([RecruitScout] ...)
+# to stderr, so `docker logs recruitscout-agent` shows what the agent did and
+# why a task failed (pages' own console messages come along too)
 WIDTH="${SCREEN%x*}"
 HEIGHT="${SCREEN#*x}"
 
@@ -87,7 +90,9 @@ set -- \
   --window-size="$WIDTH,$HEIGHT" \
   --disable-backgrounding-occluded-windows \
   --disable-renderer-backgrounding \
-  --disable-background-timer-throttling
+  --disable-background-timer-throttling \
+  --enable-logging=stderr \
+  --log-level=0
 
 if [ -n "${PROXY_SERVER:-}" ]; then
   set -- "$@" --proxy-server="$PROXY_SERVER"
