@@ -1,4 +1,5 @@
 import { JobData, BulkQueueRecord, ClientRecord, EmailLogRecord } from './types';
+import { jobId } from './job-id';
 
 // Supabase configuration
 // Served through the server's Caddy proxy: HTTPS, HTTP/2 and zstd/gzip compression.
@@ -83,8 +84,8 @@ export class SupabaseClient {
       salaryString = parts.join(' ') || job.salary.raw || '';
     }
 
-    // Generate ID from URL + title + company (for deduplication)
-    const id = this.generateId(job.url, job.title, job.company);
+    // One row per Indeed job per client (see job-id.ts)
+    const id = jobId(job.url, job.title, job.company, job.client);
 
     return {
       id,
@@ -108,20 +109,6 @@ export class SupabaseClient {
     };
   }
 
-  /**
-   * Generate unique ID from job identifiers
-   */
-  private generateId(url: string, title: string, company: string): string {
-    const str = `${url}|${title}|${company}`;
-    // Simple hash for ID generation
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      const char = str.charCodeAt(i);
-      hash = ((hash << 5) - hash) + char;
-      hash = hash & hash;
-    }
-    return Math.abs(hash).toString(36);
-  }
 
   /**
    * Upsert multiple jobs to Supabase.

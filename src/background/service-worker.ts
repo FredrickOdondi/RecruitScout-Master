@@ -17,6 +17,7 @@ import {
 } from './indeed-session';
 import { applyServerAgentPreset, isServerAgent, getServerAgentConfig } from './server-agent';
 import { tabsToClose } from './tab-limit';
+import { jobId } from '../shared/job-id';
 import { searchBaseUrl, isIndeedAccountSite } from './search-site';
 
 function hostOf(url: string): string {
@@ -604,19 +605,9 @@ function extractDomainFromDescription(description: string, _company: string): st
   return '';
 }
 
-/**
- * Generate the same deterministic job ID used by SupabaseClient.formatJob().
- * Keeps the deduplication key consistent across both layers.
- */
-function generateJobId(url: string, title: string, company: string): string {
-  const str = `${url}|${title}|${company}`;
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash;
-  }
-  return Math.abs(hash).toString(36);
+/** The id SupabaseClient.formatJob() saves a job under, so both layers agree on duplicates. */
+function generateJobId(job: { url?: string; title?: string; company?: string; client?: string | null }): string {
+  return jobId(job.url || '', job.title || '', job.company || '', job.client);
 }
 
 /**
@@ -647,12 +638,12 @@ async function enrichAndSave(jobs: any[]): Promise<{ newCount: number; skippedCo
   // ── Step 1: Build ID set from incoming jobs ───────────────────────────────
   const incomingWithIds = processedJobs.map(job => ({
     job,
-    id: generateJobId(job.url || '', job.title || '', job.company || ''),
+    id: generateJobId(job),
   }));
 
   // ── Step 2: Filter against local Chrome storage (fast, no network) ────────
   const localJobs = await storage.getJobs();
-  const localKnownIds = new Set(localJobs.map((j: any) => generateJobId(j.url || '', j.title || '', j.company || '')));
+  const localKnownIds = new Set(localJobs.map((j: any) => generateJobId(j)));
 
   const notInLocal = incomingWithIds.filter(({ id }) => !localKnownIds.has(id));
 
@@ -743,10 +734,10 @@ async function enrichAndSave(jobs: any[]): Promise<{ newCount: number; skippedCo
   // We always perform the upsert even if newCount is 0, because Click-Through 
   // might be sending an "upgrade" to an existing job (adding the description).
   const finalJobs = incomingWithIds.map(({ job, id }) => {
-    const newlyEnriched = enriched.find(e => generateJobId(e.url || '', e.title || '', e.company || '') === id);
+    const newlyEnriched = enriched.find(e => generateJobId(e) === id);
     if (newlyEnriched) return newlyEnriched;
 
-    const existing = localJobs.find((j: any) => generateJobId(j.url || '', j.title || '', j.company || '') === id);
+    const existing = localJobs.find((j: any) => generateJobId(j) === id);
     if (existing) {
       return {
         ...existing,
@@ -905,7 +896,7 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
 
     // Filter out jobs that have already been appended to THIS client's Google Sheet
     const unsyncedJobs = clientJobs.filter((job: any) => {
-      const jobId = generateJobId(job.url || '', job.title || '', job.company || '');
+      const jobId = generateJobId(job);
       const syncKey = `${spreadsheetId}:${jobId}`;
       return !_syncedJobIdsToSheets.has(syncKey);
     });
@@ -963,7 +954,7 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
 
       // Mark jobs as synced for this specific spreadsheet
       for (const job of unsyncedJobs) {
-        const jobId = generateJobId(job.url || '', job.title || '', job.company || '');
+        const jobId = generateJobId(job);
         _syncedJobIdsToSheets.add(`${spreadsheetId}:${jobId}`);
       }
       const idList = Array.from(_syncedJobIdsToSheets).slice(-5000);
