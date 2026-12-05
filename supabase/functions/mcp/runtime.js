@@ -4,6 +4,37 @@
 // src/mcp/runtime.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 
+// src/shared/job-id.ts
+function indeedJobKey(url) {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (!/(^|\.)indeed\.[a-z.]+$/i.test(u.hostname)) return null;
+    const jk = u.searchParams.get("jk");
+    return jk && /^[0-9a-f]{8,}$/i.test(jk) ? jk.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+function clientKey(client) {
+  return (client || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+function legacyJobId(url, title, company) {
+  const str2 = `${url}|${title}|${company}`;
+  let hash = 0;
+  for (let i = 0; i < str2.length; i++) {
+    hash = (hash << 5) - hash + str2.charCodeAt(i);
+    hash = hash & hash;
+  }
+  return Math.abs(hash).toString(36);
+}
+function jobId(url, title, company, client) {
+  const jk = indeedJobKey(url);
+  if (!jk) return legacyJobId(url, title, company);
+  const c = clientKey(client);
+  return c ? `in-${jk}-${c}` : `in-${jk}`;
+}
+
 // src/shared/supabase.ts
 var SUPABASE_URL = "https://supabase.72-60-215-34.sslip.io";
 var SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyAgCiAgICAicm9sZSI6ICJhbm9uIiwKICAgICJpc3MiOiAic3VwYWJhc2UtZGVtbyIsCiAgICAiaWF0IjogMTY0MTc2OTIwMCwKICAgICJleHAiOiAxNzk5NTM1NjAwCn0.dc_X5iR_VP_qT0zsiyj_I_OZ2T9FtRU2BBNWN8Bu4GE";
@@ -33,7 +64,7 @@ var SupabaseClient = class _SupabaseClient {
       if (job.salary.period) parts.push(`/${job.salary.period}`);
       salaryString = parts.join(" ") || job.salary.raw || "";
     }
-    const id = this.generateId(job.url, job.title, job.company);
+    const id = jobId(job.url, job.title, job.company, job.client);
     return {
       id,
       title: job.title,
@@ -54,19 +85,6 @@ var SupabaseClient = class _SupabaseClient {
       client: job.client ?? null,
       "industry vertical": job.industry_vertical ?? job["industry vertical"] ?? null
     };
-  }
-  /**
-   * Generate unique ID from job identifiers
-   */
-  generateId(url, title, company) {
-    const str2 = `${url}|${title}|${company}`;
-    let hash = 0;
-    for (let i = 0; i < str2.length; i++) {
-      const char = str2.charCodeAt(i);
-      hash = (hash << 5) - hash + char;
-      hash = hash & hash;
-    }
-    return Math.abs(hash).toString(36);
   }
   /**
    * Upsert multiple jobs to Supabase.
@@ -334,6 +352,26 @@ var SupabaseClient = class _SupabaseClient {
    */
   async getUniqueWorkers() {
     try {
+      const res = await fetch(`${this.baseUrl}/rest/v1/rpc/job_worker_ids`, {
+        method: "POST",
+        headers: {
+          "apikey": this.apiKey,
+          "Authorization": `Bearer ${this.apiKey}`,
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(3e4)
+      });
+      if (res.ok) {
+        const ids = await res.json();
+        if (Array.isArray(ids)) {
+          return ids.map((row) => typeof row === "string" ? row : row?.job_worker_ids).filter((id) => typeof id === "string" && id.trim() !== "");
+        }
+      }
+    } catch {
+    }
+    try {
       const url = `${this.baseUrl}/rest/v1/jobs?select=worker_id&worker_id=not.is.null&limit=5000`;
       const res = await fetch(url, {
         headers: {
@@ -532,6 +570,25 @@ var SupabaseClient = class _SupabaseClient {
       return { data: null, error: error instanceof Error ? error.message : "Unknown error" };
     }
   }
+  /** Puts a task back to pending for any agent, e.g. after this agent was blocked on it. */
+  async requeueTask(taskId) {
+    try {
+      const res = await fetch(`${this.baseUrl}/rest/v1/BulkQueue?id=eq.${encodeURIComponent(taskId)}`, {
+        method: "PATCH",
+        headers: {
+          "apikey": this.apiKey,
+          "Authorization": `Bearer ${this.apiKey}`,
+          "Content-Type": "application/json",
+          "Prefer": "return=minimal"
+        },
+        body: JSON.stringify({ status: "pending", assigned_to: null, started_at: null, completed_at: null }),
+        signal: AbortSignal.timeout(15e3)
+      });
+      return { data: res.ok, error: res.ok ? null : `HTTP ${res.status}` };
+    } catch (error) {
+      return { data: null, error: error instanceof Error ? error.message : "Unknown error" };
+    }
+  }
   /**
    * Get queue status for dashboard
    */
@@ -578,6 +635,34 @@ var SupabaseClient = class _SupabaseClient {
       });
       if (!res.ok) return { data: null, error: `HTTP ${res.status}` };
       return { data: { reset: true }, error: null };
+    } catch (error) {
+      return { data: null, error: error instanceof Error ? error.message : "Unknown error" };
+    }
+  }
+  /**
+   * Puts completed and failed BulkQueue tasks that finished more than
+   * olderThanMinutes ago back to pending (tasks with no finish time count as
+   * old). Returns how many went back.
+   */
+  async requeueFinishedTasks(olderThanMinutes) {
+    try {
+      await this.releaseStaleTasks();
+      const cutoff = new Date(Date.now() - olderThanMinutes * 6e4).toISOString();
+      const filter = `status=in.(completed,failed)&or=(completed_at.is.null,completed_at.lt.${encodeURIComponent(cutoff)})&select=id`;
+      const res = await fetch(`${this.baseUrl}/rest/v1/BulkQueue?${filter}`, {
+        method: "PATCH",
+        headers: {
+          "apikey": this.apiKey,
+          "Authorization": `Bearer ${this.apiKey}`,
+          "Content-Type": "application/json",
+          "Prefer": "return=representation"
+        },
+        body: JSON.stringify({ status: "pending", assigned_to: null, started_at: null, completed_at: null }),
+        signal: AbortSignal.timeout(6e4)
+      });
+      if (!res.ok) return { data: null, error: `HTTP ${res.status}` };
+      const rows = await res.json();
+      return { data: Array.isArray(rows) ? rows.length : 0, error: null };
     } catch (error) {
       return { data: null, error: error instanceof Error ? error.message : "Unknown error" };
     }
@@ -2939,9 +3024,9 @@ var StorageManager = class _StorageManager {
   /**
    * Update job in storage
    */
-  async updateJob(jobId, updates) {
+  async updateJob(jobId2, updates) {
     const jobs = await this.getJobs();
-    const index = jobs.findIndex((job) => job.id === jobId);
+    const index = jobs.findIndex((job) => job.id === jobId2);
     if (index !== -1) {
       jobs[index] = { ...jobs[index], ...updates };
       await this.setJobs(jobs);
