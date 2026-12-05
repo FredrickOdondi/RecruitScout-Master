@@ -35,6 +35,9 @@ export class ClickThroughExtractor {
         // does not (the panel stays the same) but the job page has it, the rest of
         // the page's jobs are read from their job pages without clicking.
         let panelWorks: boolean | null = null;
+        // Set when a job page answered with a challenge: the results page itself
+        // still works, so its jobs are kept and no more job pages are fetched
+        let jobPagesBlocked: string | null = null;
 
         const saveDescription = async (job: JobData, text: string, from: string) => {
             job.description = text;
@@ -77,15 +80,15 @@ export class ClickThroughExtractor {
                 if (matchedJob) {
                     processedJobIds.add(matchedJob.id);
 
+                    if (panelWorks === false && jobPagesBlocked) continue;
                     if (panelWorks === false) {
                         // Human-like pause between jobs, then the job page itself
                         await new Promise(r => setTimeout(r, Math.floor(Math.random() * 1500) + 1000));
                         const page = await fetchJobPageDescription(matchedJob.url);
                         if ('description' in page) await saveDescription(matchedJob, page.description, 'job page');
                         else if ('blocked' in page) {
-                            blocked = page.blocked;
-                            console.warn(`[RecruitScout] 🛑 Bot challenge on the job page of "${matchedJob.title}": ${blocked}`);
-                            break;
+                            jobPagesBlocked = page.blocked;
+                            console.warn(`[RecruitScout] ⚠️ Job pages answer with a challenge (${page.blocked}); keeping this page's jobs without descriptions.`);
                         } else console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}`);
                         continue;
                     }
@@ -190,9 +193,10 @@ export class ClickThroughExtractor {
                             }
                             await saveDescription(matchedJob, page.description, 'job page');
                         } else if ('blocked' in page) {
-                            blocked = page.blocked;
-                            console.warn(`[RecruitScout] 🛑 Bot challenge on the job page of "${matchedJob.title}": ${blocked}`);
-                            break;
+                            // Not a block of the results page: stop opening job pages, keep going without descriptions
+                            panelWorks = false;
+                            jobPagesBlocked = page.blocked;
+                            console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}" and its job page answers with a challenge (${page.blocked}); keeping this page's jobs without descriptions.`);
                         } else {
                             console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}; ${describeJobPane()}`);
                         }
