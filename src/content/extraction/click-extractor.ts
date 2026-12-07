@@ -1,7 +1,7 @@
 import { JobData } from '../../shared/types';
 import { extractText } from '../../shared/utils';
 import { detectChallenge } from '../challenge-detector';
-import { fetchJobPageDescription } from './job-page-description';
+import { DESCRIPTION_SELECTORS, fetchJobPageDescription } from './job-page-description';
 
 export interface ClickThroughResult {
     jobs: JobData[];
@@ -88,8 +88,8 @@ export class ClickThroughExtractor {
                         if ('description' in page) await saveDescription(matchedJob, page.description, 'job page');
                         else if ('blocked' in page) {
                             jobPagesBlocked = page.blocked;
-                            console.warn(`[RecruitScout] ⚠️ Job pages answer with a challenge (${page.blocked}); keeping this page's jobs without descriptions.`);
-                        } else console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}`);
+                            console.log(`[RecruitScout] ⚠️ Job pages answer with a challenge (${page.blocked}); keeping this page's jobs without descriptions.`);
+                        } else console.log(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}`);
                         continue;
                     }
 
@@ -130,13 +130,7 @@ export class ClickThroughExtractor {
                         const candidates: Element[] = [];
 
                         // 1. Check main document for specific description IDs/classes and wrappers
-                        const selectors = [
-                            '#jobDescriptionText', 
-                            '.jobsearch-jobDescriptionText', 
-                            '[data-testid="job-description-container"]',
-                            '.jobsearch-ViewJobLayout-description', 
-                            '.jobsearch-JobComponent-description'
-                        ];
+                        const selectors = [...DESCRIPTION_SELECTORS, '.jobsearch-ViewJobLayout-description'];
 
                         for (const sel of selectors) {
                             const el = document.querySelector(sel);
@@ -167,7 +161,8 @@ export class ClickThroughExtractor {
                         }
 
                         // If we found a massive block of text, it's definitely the description body. Break early.
-                        if (bestText.length > 400) {
+                        // Not while the panel still shows the job opened before this one.
+                        if (bestText.length > 400 && panelShowsJob(matchedJob.title)) {
                             break; 
                         }
 
@@ -179,6 +174,9 @@ export class ClickThroughExtractor {
                     const readingDelay = Math.floor(Math.random() * (3000 - 1500 + 1)) + 1500;
                     await new Promise(r => setTimeout(r, readingDelay));
 
+                    // The panel never switched to this job: its text is another job's description
+                    if (!panelShowsJob(matchedJob.title)) bestText = '';
+
                     // Accept the best text we found (even if it's shorter than 400, it's the best available)
                     if (bestText && bestText.length > 20) {
                         panelWorks = true;
@@ -189,16 +187,16 @@ export class ClickThroughExtractor {
                         if ('description' in page) {
                             if (panelWorks === null) {
                                 panelWorks = false;
-                                console.warn(`[RecruitScout] ⚠️ The job panel does not show descriptions here (${describeJobPane()}); reading the rest from their job pages.`);
+                                console.log(`[RecruitScout] ⚠️ The job panel does not show descriptions here (${describeJobPane()}); reading the rest from their job pages.`);
                             }
                             await saveDescription(matchedJob, page.description, 'job page');
                         } else if ('blocked' in page) {
                             // Not a block of the results page: stop opening job pages, keep going without descriptions
                             panelWorks = false;
                             jobPagesBlocked = page.blocked;
-                            console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}" and its job page answers with a challenge (${page.blocked}); keeping this page's jobs without descriptions.`);
+                            console.log(`[RecruitScout] ⚠️ No description for "${matchedJob.title}" and its job page answers with a challenge (${page.blocked}); keeping this page's jobs without descriptions.`);
                         } else {
-                            console.warn(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}; ${describeJobPane()}`);
+                            console.log(`[RecruitScout] ⚠️ No description for "${matchedJob.title}": ${page.missing}; ${describeJobPane()}`);
                         }
                     }
                 }
@@ -217,13 +215,30 @@ export class ClickThroughExtractor {
     }
 }
 
+/** Words of a job title, for comparing the panel's title with a card's. */
+function titleWords(title: string): string {
+    return title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * Whether the job panel shows this job. True when the panel has no title to
+ * compare (older layouts), so only a panel showing another job is refused.
+ */
+export function panelShowsJob(jobTitle: string, doc: Document = document): boolean {
+    const el = doc.querySelector('[data-testid="vj-job-title"], [data-testid="jobsearch-JobInfoHeader-title"]');
+    if (!el) return true;
+    // The panel's title can carry a suffix such as "- job post"
+    const shown = titleWords(el.textContent || '');
+    const wanted = titleWords(jobTitle);
+    return !!wanted && (shown.includes(wanted) || wanted.includes(shown));
+}
+
 /**
  * What the page shows where the description should be, for the log when none
  * was found: the URL, which description elements exist, and each frame.
  */
 function describeJobPane(): string {
-    const selectors = ['#jobDescriptionText', '.jobsearch-jobDescriptionText', '[data-testid="job-description-container"]',
-        '.jobsearch-ViewJobLayout-description', '.jobsearch-JobComponent-description', '#vjs-container', '.jobsearch-RightPane'];
+    const selectors = [...DESCRIPTION_SELECTORS, '.jobsearch-ViewJobLayout-description', '#vjs-container', '.jobsearch-RightPane'];
     const found = (doc: Document) => selectors
         .map(sel => { const el = doc.querySelector(sel); return el ? `${sel}(${(el.textContent || '').trim().length})` : ''; })
         .filter(Boolean).join(' ') || 'none';

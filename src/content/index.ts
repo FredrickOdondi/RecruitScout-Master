@@ -190,7 +190,7 @@ class ContentScript {
         if (nextPageUrl) {
           console.log(`[RecruitScout] ➡️ Found next page URL: ${nextPageUrl}`);
         } else {
-          console.warn(`[RecruitScout] ⏹️ No next page URL found. Mode: ${mode}`);
+          console.log(`[RecruitScout] ⏹️ No next page URL found. Mode: ${mode}`);
         }
       }
 
