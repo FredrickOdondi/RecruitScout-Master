@@ -17,13 +17,37 @@ import { generateId } from '../shared/utils';
  * Main content script entry point
  * Coordinates extraction modules and handles message passing
  */
+/**
+ * Sent on the page when a content script starts. A copy left from before the
+ * extension was reloaded or updated hears it and stops, so only the new copy
+ * answers the dashboard. DOM events reach every copy, whatever world it runs in.
+ */
+const REPLACED_EVENT = 'recruitscout-content-replaced';
+
 class ContentScript {
   private pageMonitor: PageMonitor;
   private isExtracting = false;
+  private stopped = false;
+  private onWindowMessage: ((event: MessageEvent) => void) | null = null;
+  private onExtensionMessage: Parameters<typeof chrome.runtime.onMessage.addListener>[0] | null = null;
 
   constructor() {
     this.pageMonitor = new PageMonitor();
+    document.dispatchEvent(new CustomEvent(REPLACED_EVENT));
+    document.addEventListener(REPLACED_EVENT, () => this.shutdown('a newer copy of the extension took over'), { once: true });
     this.initialize();
+  }
+
+  /** Stops listening and watching the page: the extension was reloaded or a newer copy took over. */
+  private shutdown(why: string): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    if (this.onWindowMessage) window.removeEventListener('message', this.onWindowMessage);
+    this.pageMonitor.stop();
+    try {
+      if (this.onExtensionMessage) chrome.runtime.onMessage.removeListener(this.onExtensionMessage);
+    } catch { /* the extension context is already gone */ }
+    console.log(`[RecruitScout] Content script stopped: ${why}.`);
   }
 
   private async initialize(): Promise<void> {
@@ -55,7 +79,7 @@ class ContentScript {
 
   private setupMessageListeners(): void {
     // Relay messages from the hosted Dashboard web app to the extension background
-    window.addEventListener('message', (event) => {
+    this.onWindowMessage = (event: MessageEvent) => {
       // Security: Only accept messages from specific trusted dashboard origins
       const allowedOrigins = [
         window.location.origin, // Allow same-origin (if injected locally or matching)
@@ -71,7 +95,15 @@ class ContentScript {
       // We only accept messages from our dashboard script
       if (event.data && event.data.source === 'recruitscout-dashboard') {
         if (!chrome.runtime?.id) {
-          console.warn('[RecruitScout] Extension context invalidated. Please refresh the page.');
+          // The extension was reloaded or updated after this page loaded and no
+          // newer copy took over: tell the dashboard, then stop for good
+          window.postMessage({
+            source: 'recruitscout-extension',
+            type: event.data.type + '_SUCCESS',
+            error: 'The RecruitScout extension was reloaded. Refresh this page.',
+            _id: event.data._id
+          }, '*');
+          this.shutdown('the extension was reloaded; refresh the page');
           return;
         }
 
@@ -93,9 +125,10 @@ class ContentScript {
           console.warn('[RecruitScout] Could not relay message to extension background:', err?.message || err);
         }
       }
-    });
+    };
+    window.addEventListener('message', this.onWindowMessage);
 
-    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    this.onExtensionMessage = (message, sender, sendResponse) => {
       const { type, payload } = message as ExtensionMessage;
 
       console.log('[RecruitScout] Received message:', type);
@@ -124,7 +157,8 @@ class ContentScript {
         default:
           sendResponse({ error: 'Unknown message type' });
       }
-    });
+    };
+    chrome.runtime.onMessage.addListener(this.onExtensionMessage);
   }
 
   /**
