@@ -10,7 +10,10 @@ import { detectChallenge } from '../challenge-detector';
  * page's own session works whatever the results page looks like.
  */
 
-const DESCRIPTION_SELECTORS = [
+/** Where Indeed puts a job's description, newest layout first. Shared with the job panel. */
+export const DESCRIPTION_SELECTORS = [
+    // The layout Indeed moved to in December 2026 (job page and job panel)
+    '.simple-job-description-html',
     '#jobDescriptionText',
     '.jobsearch-jobDescriptionText',
     '[data-testid="jobsearch-JobComponent-description"]',

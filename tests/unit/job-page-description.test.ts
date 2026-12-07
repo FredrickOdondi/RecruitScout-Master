@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { descriptionFromJobPage, jobPageUrl } from '../../src/content/extraction/job-page-description';
+import { panelShowsJob } from '../../src/content/extraction/click-extractor';
 
 describe('jobPageUrl', () => {
   it('builds the job page from the job link, on this site', () => {
@@ -25,6 +26,15 @@ describe('descriptionFromJobPage', () => {
     expect('description' in r && r.description).toBe('Siamo alla ricerca di un Project Planner.\n\n• Pianificazione\n• Reporting');
   });
 
+  it('reads the description from the December 2026 layout, without its style block', () => {
+    const html = `<html><head><title>Head of Technology - Verona | Indeed</title></head><body>
+      <div data-testid="viewjob-job-content"><div>Dettagli annuncio di lavoro 75.000 €</div>
+      <div class="react-native-html-content simple-job-description-html"><style>@layer htmlContent { p { margin: 0 } }</style>
+      <p>Chi siamo</p><p>CondoPay è una società fintech che certifica le fatture.</p></div></div></body></html>`;
+    const r = descriptionFromJobPage(html);
+    expect('description' in r && r.description).toBe('Chi siamo\nCondoPay è una società fintech che certifica le fatture.');
+  });
+
   it('reports a challenge page as blocked', () => {
     const html = readFileSync(resolve(__dirname, '../fixtures/indeed-security-check.html'), 'utf8');
     expect('blocked' in descriptionFromJobPage(html)).toBe(true);
@@ -33,5 +43,23 @@ describe('descriptionFromJobPage', () => {
   it('says when the page has no description', () => {
     const r = descriptionFromJobPage('<html><head><title>Indeed</title></head><body><div>Altro</div></body></html>');
     expect('missing' in r).toBe(true);
+  });
+});
+
+describe('panelShowsJob', () => {
+  const panel = (title: string) => new DOMParser().parseFromString(
+    `<div class="jobsearch-RightPane"><h2 data-testid="vj-job-title">${title}</h2></div>`, 'text/html');
+
+  it('is true when the panel shows the clicked job', () => {
+    expect(panelShowsJob('Accounting Manager', panel('Accounting Manager - job post'))).toBe(true);
+    expect(panelShowsJob('Responsabile Qualità', panel('Responsabile qualita'))).toBe(true);
+  });
+
+  it('is false while the panel still shows another job', () => {
+    expect(panelShowsJob('Store Manager', panel('Accounting Manager'))).toBe(false);
+  });
+
+  it('is true when the panel has no title to compare', () => {
+    expect(panelShowsJob('Store Manager', new DOMParser().parseFromString('<div></div>', 'text/html'))).toBe(true);
   });
 });
