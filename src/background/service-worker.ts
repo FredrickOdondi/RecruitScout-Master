@@ -1370,6 +1370,7 @@ class ServiceWorker {
       } else if (details.reason === 'update') {
         console.log('[RecruitScout] Extension updated');
       }
+      if (details.reason === 'install' || details.reason === 'update') await this.reinjectContentScripts();
     });
 
     // Server agent: never more tabs than its limit (3 by default)
@@ -1744,6 +1745,26 @@ class ServiceWorker {
     }
     await chrome.storage.local.set({ [PAUSED_KEY]: pause });
     return pause;
+  }
+
+  /**
+   * Loads the content script into tabs that were already open (the dashboard,
+   * job sites). Chrome does not do it when the extension is installed, reloaded
+   * or updated, and the copy left in those tabs can no longer reach this worker.
+   */
+  private async reinjectContentScripts(): Promise<void> {
+    for (const script of chrome.runtime.getManifest().content_scripts || []) {
+      if (!script.js?.length || !script.matches?.length) continue;
+      const tabs = await chrome.tabs.query({ url: script.matches }).catch(() => [] as chrome.tabs.Tab[]);
+      for (const tab of tabs) {
+        if (tab.id === undefined || tab.discarded) continue;
+        try {
+          await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: script.js });
+        } catch (e: any) {
+          console.log(`[RecruitScout] Could not load the content script into an open tab (${e?.message || e}).`);
+        }
+      }
+    }
   }
 
   private async setupOffscreenDocument(): Promise<void> {
