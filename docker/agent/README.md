@@ -7,8 +7,8 @@ dashboard and MCP it is one more agent, under the name you give it.
 ## On the VPS
 
 `scripts/deploy-agent.sh` builds and starts it. The VPS cron
-(`scripts/autodeploy.sh`, every 5 minutes) runs it after each pull of `main`,
-and so does the GitHub deploy workflow. Settings are in
+(`scripts/autodeploy.sh`, every 5 minutes) runs it after each pull of `main`.
+Settings are in
 `~/recruitscout-agent.env`, created on the first run with
 `AGENT_NAME=server-1`:
 

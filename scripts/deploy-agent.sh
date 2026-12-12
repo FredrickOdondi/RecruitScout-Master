@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds and starts the server scraping agent (docker/agent) for the code
-# checked out here. Run by scripts/autodeploy.sh on every cron tick and by the
-# GitHub deploy workflow; safe to run often:
+# checked out here. Run by scripts/autodeploy.sh on every cron tick; safe to
+# run often:
 #   - rebuilds only when the commit changed since the last build attempt
 #     (a failing build is not retried every tick)
 #   - starts the container when it is missing, so after editing
