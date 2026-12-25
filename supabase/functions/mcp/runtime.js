@@ -640,34 +640,6 @@ var SupabaseClient = class _SupabaseClient {
     }
   }
   /**
-   * Puts completed and failed BulkQueue tasks that finished more than
-   * olderThanMinutes ago back to pending (tasks with no finish time count as
-   * old). Returns how many went back.
-   */
-  async requeueFinishedTasks(olderThanMinutes) {
-    try {
-      await this.releaseStaleTasks();
-      const cutoff = new Date(Date.now() - olderThanMinutes * 6e4).toISOString();
-      const filter = `status=in.(completed,failed)&or=(completed_at.is.null,completed_at.lt.${encodeURIComponent(cutoff)})&select=id`;
-      const res = await fetch(`${this.baseUrl}/rest/v1/BulkQueue?${filter}`, {
-        method: "PATCH",
-        headers: {
-          "apikey": this.apiKey,
-          "Authorization": `Bearer ${this.apiKey}`,
-          "Content-Type": "application/json",
-          "Prefer": "return=representation"
-        },
-        body: JSON.stringify({ status: "pending", assigned_to: null, started_at: null, completed_at: null }),
-        signal: AbortSignal.timeout(6e4)
-      });
-      if (!res.ok) return { data: null, error: `HTTP ${res.status}` };
-      const rows = await res.json();
-      return { data: Array.isArray(rows) ? rows.length : 0, error: null };
-    } catch (error) {
-      return { data: null, error: error instanceof Error ? error.message : "Unknown error" };
-    }
-  }
-  /**
    * Delete a specific queue task
    */
   async deleteQueueTask(id) {
@@ -2845,6 +2817,7 @@ var MessageType = {
   PAUSE_EXTRACTION: "PAUSE_EXTRACTION",
   GET_JOBS: "GET_JOBS",
   ADD_JOBS: "ADD_JOBS",
+  WAIT: "WAIT",
   INDEED_SESSION_STATUS: "INDEED_SESSION_STATUS",
   UPDATE_JOB: "UPDATE_JOB",
   DELETE_JOBS: "DELETE_JOBS",

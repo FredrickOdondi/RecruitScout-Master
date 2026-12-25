@@ -5,7 +5,6 @@
 #   - rebuilds the dashboard when the checked-out commit differs from the one it
 #     was last built from, so code pulled by hand gets deployed too
 #     (a failing build is not retried every tick)
-#   - then hands over to deploy-agent.sh for the server scraping agent
 
 # Navigate to the project directory on the server
 cd ~/RecruitScout-Master || exit
@@ -44,6 +43,3 @@ if [ "$(cat "$BUILT_FILE" 2>/dev/null)" != "$HEAD" ]; then
         echo "[$(date)] Deployment successful."
     ) 9>"$HOME/.recruitscout-dashboard.lock"
 fi
-
-# Server scraping agent: rebuilt when the commit changed, restarted if missing
-"$HOME/RecruitScout-Master/scripts/deploy-agent.sh"

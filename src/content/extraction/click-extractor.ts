@@ -1,6 +1,7 @@
 import { JobData } from '../../shared/types';
 import { extractText } from '../../shared/utils';
 import { detectChallenge } from '../challenge-detector';
+import { wait } from '../wait';
 import { DESCRIPTION_SELECTORS, fetchJobPageDescription } from './job-page-description';
 
 export interface ClickThroughResult {
@@ -9,6 +10,14 @@ export interface ClickThroughResult {
     blocked: string | null;
 }
 
+/**
+ * Longest a page's job cards are opened for. The background worker gives up on
+ * a page after 5 minutes (MESSAGE_TIMEOUT) and fails its task after a few
+ * tries, so on a slow computer the last jobs go without their full description
+ * rather than losing the page. Leaves room for the job being read.
+ */
+export const DESCRIPTION_TIME_BUDGET_MS = 3 * 60_000;
+
 export class ClickThroughExtractor {
     /**
      * Automatically clicks job cards to load and extract their full descriptions.
@@ -16,6 +25,7 @@ export class ClickThroughExtractor {
      */
     static async enrichWithDescriptions(jobs: JobData[]): Promise<ClickThroughResult> {
         console.log(`[RecruitScout] Starting Click-Through visual extraction on ${jobs.length} jobs to find hidden descriptions...`);
+        const startedAt = Date.now();
         const jobsCopy = [...jobs];
         const processedJobIds = new Set<string>();
 
@@ -58,6 +68,11 @@ export class ClickThroughExtractor {
                 break;
             }
 
+            if (Date.now() - startedAt > DESCRIPTION_TIME_BUDGET_MS) {
+                console.log(`[RecruitScout] ⏱️ Opened ${processedJobIds.size} of ${jobsCopy.length} jobs in ${DESCRIPTION_TIME_BUDGET_MS / 60_000} minutes; keeping the rest without their full description and moving on.`);
+                break;
+            }
+
             const card = clickables[i] as HTMLElement;
             try {
                 // Figure out which job this card belongs to by matching the title
@@ -83,7 +98,7 @@ export class ClickThroughExtractor {
                     if (panelWorks === false && jobPagesBlocked) continue;
                     if (panelWorks === false) {
                         // Human-like pause between jobs, then the job page itself
-                        await new Promise(r => setTimeout(r, Math.floor(Math.random() * 1500) + 1000));
+                        await wait(Math.floor(Math.random() * 1500) + 1000);
                         const page = await fetchJobPageDescription(matchedJob.url);
                         if ('description' in page) await saveDescription(matchedJob, page.description, 'job page');
                         else if ('blocked' in page) {
@@ -103,7 +118,7 @@ export class ClickThroughExtractor {
 
                     // Human-like pre-click hesitation (Wait 800ms to 1500ms for smooth scroll & reading)
                     const preClickDelay = Math.floor(Math.random() * (1500 - 800 + 1)) + 800;
-                    await new Promise(r => setTimeout(r, preClickDelay));
+                    await wait(preClickDelay);
 
                     // Prevent accidental new tabs that would hide the pane
                     const isAnchor = clickableTarget.tagName.toLowerCase() === 'a';
@@ -167,12 +182,12 @@ export class ClickThroughExtractor {
                         }
 
                         // Wait 500ms before checking again
-                        await new Promise(r => setTimeout(r, 500));
+                        await wait(500);
                     }
 
                     // Pre-calculate human reading delay
                     const readingDelay = Math.floor(Math.random() * (3000 - 1500 + 1)) + 1500;
-                    await new Promise(r => setTimeout(r, readingDelay));
+                    await wait(readingDelay);
 
                     // The panel never switched to this job: its text is another job's description
                     if (!panelShowsJob(matchedJob.title)) bestText = '';

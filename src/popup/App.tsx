@@ -124,7 +124,7 @@ export default function App() {
         alert('Swarm connect is off. Turn it on to pull tasks from the queue.');
         break;
       case 'no-account':
-        alert(`No usable Indeed account is free (all in use, blocked or signed out), so this agent is not scraping logged out. It checks again at ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'a few minutes from now'}. Add or reactivate accounts in Indeed accounts.`);
+        alert(`No usable Indeed account is free (all in use, blocked or signed out), and this browser is not signed in to Indeed, so this agent is not scraping logged out. It checks again at ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'a few minutes from now'}. Sign in to Indeed in this browser, or add or reactivate accounts in Indeed accounts.`);
         break;
       case 'blocked':
         alert(`This agent was blocked by a bot check and is pausing until ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'later'}. Its task went back to the queue.`);
@@ -269,7 +269,7 @@ export default function App() {
  <p className="text-xs text-fg-subtle">
  {settings.indeedCookieMode === 'browser'
  ? 'Indeed tasks use the account signed in to this Chrome profile.'
- : 'Indeed queue and bulk tasks load one of your saved accounts. While they run, it replaces the Indeed sign-in in this Chrome profile.'}
+ : 'Indeed queue and bulk tasks load one of your saved accounts. While they run, it replaces the Indeed sign-in in this Chrome profile. If none is free, queue tasks use this browser\'s own sign-in.'}
  </p>
  </div>
  </section>
@@ -287,7 +287,7 @@ export default function App() {
  <div className="min-w-0 flex-1">
  <div className="text-xs text-fg-muted">Sheets sync</div>
  <div className="text-sm font-medium truncate">
- {settings.activeClientName || (settings.googleSheetsConfig?.spreadsheetId ? 'Connected sheet' : 'Automatic')}
+ {settings.activeClientName || (settings.googleSheetsConfig?.spreadsheetId ? 'Connected sheet' : 'Queue tasks only')}
  </div>
  </div>
  <span className="badge badge-success shrink-0">

@@ -74,6 +74,11 @@ export async function listSpreadsheetSheets(spreadsheetId: string): Promise<Spre
   return sheets;
 }
 
+/** A tab name as Google Sheets ranges need it: quoted, so "eTalentum Madrid (Laura)" is read as one name. */
+export function quoteSheetName(sheetName: string): string {
+  return `'${sheetName.replace(/'/g, "''")}'`;
+}
+
 const initializedSheets = new Set<string>();
 
 export async function ensureSheetHeaders(
@@ -95,7 +100,8 @@ export async function ensureSheetHeaders(
   }
 
   try {
-    const encodedSheet = encodeURIComponent(sheetName);
+    const sheetRange = quoteSheetName(sheetName);
+    const encodedSheet = encodeURIComponent(sheetRange);
     let checkRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${cleanId}/values/${encodedSheet}!A1:Z1`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
@@ -127,7 +133,7 @@ export async function ensureSheetHeaders(
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        range: `${sheetName}!A1`,
+        range: `${sheetRange}!A1`,
         majorDimension: 'ROWS',
         values: [headers]
       })
@@ -155,7 +161,8 @@ export async function appendToGoogleSheet(spreadsheetId: string, sheetName: stri
     token = await getGoogleAuthToken(true);
   }
 
-  const encodedSheet = encodeURIComponent(sheetName);
+  const sheetRange = quoteSheetName(sheetName);
+  const encodedSheet = encodeURIComponent(sheetRange);
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${cleanId}/values/${encodedSheet}:append?valueInputOption=USER_ENTERED`;
   
   let res = await fetch(url, {
@@ -165,7 +172,7 @@ export async function appendToGoogleSheet(spreadsheetId: string, sheetName: stri
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      range: sheetName,
+      range: sheetRange,
       majorDimension: 'ROWS',
       values: rows
     })
@@ -184,7 +191,7 @@ export async function appendToGoogleSheet(spreadsheetId: string, sheetName: stri
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        range: sheetName,
+        range: sheetRange,
         majorDimension: 'ROWS',
         values: rows
       })

@@ -4,7 +4,7 @@ import { detectChallenge } from '../challenge-detector';
  * A job's description from its own Indeed page (/viewjob?jk=...).
  *
  * The scraper reads descriptions from the job panel that opens when a card is
- * clicked. Indeed does not always show that panel: for the server agent's
+ * clicked. Indeed does not always show that panel: for some
  * accounts the panel stayed the same whatever was clicked, so no description
  * was saved. The job page has the description too, and fetching it with the
  * page's own session works whatever the results page looks like.
