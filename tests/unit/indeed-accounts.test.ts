@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // indeed-session.ts reads the Supabase settings at import; nothing here calls it
 vi.mock('../../src/shared/supabase', () => ({ SUPABASE_URL: 'http://test', SUPABASE_ANON_KEY: 'test' }));
 
-import { loginCookieProblem, StoredCookie } from '../../src/background/indeed-session';
+import { browserSignedInToIndeed, loginCookieProblem, StoredCookie } from '../../src/background/indeed-session';
 import { indeedSignedIn } from '../../src/content/indeed-signin';
 
 const inAYear = Date.now() / 1000 + 365 * 86400;
@@ -25,6 +25,22 @@ describe('loginCookieProblem', () => {
 
   it('ignores login cookies for other sites', () => {
     expect(loginCookieProblem([{ ...cookie('SOCK'), domain: '.example.com' }, cookie('SHOE')])).toMatch(/no SOCK/);
+  });
+});
+
+describe('browserSignedInToIndeed', () => {
+  const browserCookies = (cookies: StoredCookie[]) =>
+    vi.stubGlobal('chrome', { cookies: { getAll: async () => cookies } });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is true with the browser\'s own live login cookies', async () => {
+    browserCookies([cookie('CTK'), cookie('SOCK'), cookie('SHOE')]);
+    expect(await browserSignedInToIndeed()).toBe(true);
+  });
+
+  it('is false when the browser only visited Indeed signed out', async () => {
+    browserCookies([cookie('CTK')]);
+    expect(await browserSignedInToIndeed()).toBe(false);
   });
 });
 

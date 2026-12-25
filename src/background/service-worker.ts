@@ -10,16 +10,16 @@ import { googleSheetsClient } from '../lib/export/google-sheets';
 import { ensureSheetHeaders, appendToGoogleSheet } from '../lib/export/google-sheets-api';
 import {
   ensureIndeedSession,
+  browserSignedInToIndeed,
   markIndeedSessionHealthy,
   rotateIndeedSession,
   releaseIndeedSession,
   getIndeedSessionStatus,
 } from './indeed-session';
-import { applyServerAgentPreset, isServerAgent, getServerAgentConfig } from './server-agent';
-import { tabsToClose } from './tab-limit';
 import { jobId } from '../shared/job-id';
 import { chooseCompanyDomain, domainMatchesCompany, sameCompanyName } from './company-domain';
 import { searchBaseUrl, isIndeedAccountSite } from './search-site';
+import { findClient, sheetSyncKey, stampClient } from './client-routing';
 
 function hostOf(url: string): string {
   try { return new URL(url).hostname; } catch { return ''; }
@@ -61,22 +61,15 @@ async function resolveActiveClientName(payloadClientId?: string, payloadClientNa
   const clientsRes = await supabaseClient.getClients();
   const enrolledClients = (clientsRes.data || []) as any[];
 
-  if (payloadClientId) {
-    const match = enrolledClients.find((c: any) => c.id === payloadClientId);
-    if (match) return match.name;
-  }
+  if (payloadClientId) return findClient({ client_id: payloadClientId }, enrolledClients)?.name ?? null;
 
-  const settings = await storage.getSettings();
-  if (settings.activeClientName) {
-    return settings.activeClientName;
-  }
+  // No guess past the client chosen in the extension: its jobs would land in another client's sheet
+  return (await storage.getSettings()).activeClientName || null;
+}
 
-  const clientWithSheet = enrolledClients.find((c: any) => c.spreadsheet_id && c.spreadsheet_id.trim() !== '');
-  if (clientWithSheet) {
-    return clientWithSheet.name;
-  }
-
-  return enrolledClients.length > 0 ? enrolledClients[0].name : null;
+/** A search's payload with its client in the options, which the page puts on every job it finds. */
+function withClient(payload: any, clientName: string | null, clientId?: string): any {
+  return { ...payload, options: { ...payload?.options, client_name: clientName || undefined, client_id: clientId } };
 }
 
 /**
@@ -521,12 +514,17 @@ async function enrichAndSave(jobs: any[]): Promise<{ newCount: number; skippedCo
   const workerId = friendName || settings.instanceId || 'unknown';
   const fallbackClient = settings.activeClientName || null;
 
-  // Map jobs to inject the active client name and client_id
-  const processedJobs = jobs.map(job => ({
-    ...job,
-    client: job.client || activeClientNameForScraping || fallbackClient,
-    client_id: job.client_id || activeClientIdForScraping || undefined
-  }));
+  // Give each job its client's name and id
+  const search = { client: activeClientNameForScraping, client_id: activeClientIdForScraping };
+  const processedJobs = jobs.map(job => ({ ...job, ...stampClient(job, search, fallbackClient) }));
+
+  // Known only by id (its name could not be read when the search started)
+  if (processedJobs.some(job => job.client_id && !job.client)) {
+    const enrolled = (await supabaseClient.getClients()).data || [];
+    for (const job of processedJobs) {
+      if (job.client_id && !job.client) job.client = findClient(job, enrolled as any[])?.name ?? null;
+    }
+  }
 
   // ── Step 1: Build ID set from incoming jobs ───────────────────────────────
   const incomingWithIds = processedJobs.map(job => ({
@@ -680,36 +678,19 @@ function sanitizeCell(val: any): string {
 async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
   if (!jobs || jobs.length === 0) return;
 
-  // Sheets auth comes from Chrome's Google sign-in (chrome.identity), which a
-  // server Chromium does not have: the jobs stay in Supabase for a later sync.
-  if (await isServerAgent()) {
-    console.log(`[RecruitScout] Server agent: ${jobs.length} job(s) saved to Supabase; Google Sheets sync skipped (no Google sign-in on the server).`);
-    return;
-  }
-
   const engineSettings = await storage.getSettings();
   const clientsRes = await supabaseClient.getClients();
   const enrolledClients = (clientsRes.data || []) as any[];
-
-  // Find a fallback/default client with a connected spreadsheet
-  let defaultClient = enrolledClients.find((c: any) => c.name === engineSettings.activeClientName);
-  if (!defaultClient && enrolledClients.length > 0) {
-    defaultClient = enrolledClients.find((c: any) => c.spreadsheet_id && c.spreadsheet_id.trim() !== '') || enrolledClients[0];
-  }
 
   const clientJobsMap: Record<string, any[]> = {};
   let noClientCount = 0;
 
   for (const job of jobs) {
-    let clientMatch: any = null;
-    if (job.client_id) {
-      clientMatch = enrolledClients.find((c: any) => c.id === job.client_id);
-    }
-    if (!clientMatch && job.client) {
-      clientMatch = enrolledClients.find((c: any) => c.name?.toLowerCase().trim() === job.client?.toLowerCase().trim() || c.id === job.client);
-    }
-
-    const clientKey = clientMatch ? clientMatch.name : (job.client || defaultClient?.name || (engineSettings.googleSheetsConfig?.spreadsheetId ? '__direct_sheet__' : null));
+    // Its own client's sheet; the sheet connected directly only when it has no client
+    const hasClient = !!(job.client || job.client_id);
+    const clientKey = hasClient
+      ? (findClient(job, enrolledClients)?.name ?? null)
+      : (engineSettings.googleSheetsConfig?.spreadsheetId ? '__direct_sheet__' : null);
     if (clientKey) {
       if (!clientJobsMap[clientKey]) {
         clientJobsMap[clientKey] = [];
@@ -721,7 +702,7 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
   }
 
   if (noClientCount > 0) {
-    console.log(`[RecruitScout] ℹ️ ${noClientCount} job(s) could not be mapped to any connected Google Spreadsheet. Enroll a client or connect a sheet in the dashboard.`);
+    console.log(`[RecruitScout] ℹ️ ${noClientCount} job(s) saved without a Google Sheet: no client was chosen for them, or their client is not enrolled. Choose the client in the extension or on the queue task.`);
   }
 
   const clientKeys = Object.keys(clientJobsMap);
@@ -790,8 +771,7 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
     // Filter out jobs that have already been appended to THIS client's Google Sheet
     const unsyncedJobs = clientJobs.filter((job: any) => {
       const jobId = generateJobId(job);
-      const syncKey = `${spreadsheetId}:${jobId}`;
-      return !_syncedJobIdsToSheets.has(syncKey);
+      return !_syncedJobIdsToSheets.has(sheetSyncKey(spreadsheetId, sheetName, jobId));
     });
 
     if (unsyncedJobs.length === 0) {
@@ -848,7 +828,7 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
       // Mark jobs as synced for this specific spreadsheet
       for (const job of unsyncedJobs) {
         const jobId = generateJobId(job);
-        _syncedJobIdsToSheets.add(`${spreadsheetId}:${jobId}`);
+        _syncedJobIdsToSheets.add(sheetSyncKey(spreadsheetId, sheetName, jobId));
       }
       const idList = Array.from(_syncedJobIdsToSheets).slice(-5000);
       storage.set('synced_job_ids_sheets', idList).catch(() => {});
@@ -887,6 +867,8 @@ class NoIndeedAccountError extends Error {
 const BLOCK_COOLDOWN_MINUTES = 20;
 /** How long an agent waits for an Indeed account to come free before checking again. */
 const NO_ACCOUNT_WAIT_MINUTES = 5;
+/** How long a tab gets to finish loading before a page that is readable is taken as loaded. */
+const PAGE_READY_AFTER_MS = 10_000;
 /** Until when, and why, this agent takes no queue tasks. */
 const PAUSED_KEY = 'recruitscout_paused';
 type AgentPause = { until: string; reason: 'blocked' | 'no-account' };
@@ -919,9 +901,6 @@ class ServiceWorker {
 
     // Initialize state manager
     await stateManager.initialize();
-
-    // Server agent: name it and turn polling on before the first queue alarm
-    await applyServerAgentPreset().catch(err => console.warn('[RecruitScout] Server agent preset failed:', err));
 
     // Setup message handlers
     this.setupMessageHandlers();
@@ -963,7 +942,7 @@ class ServiceWorker {
       try {
         activeClientNameForScraping = resolvedClientName;
         activeClientIdForScraping = payloadClientId || null;
-        return await this.startExtraction(message.payload, sender);
+        return await this.startExtraction(withClient(message.payload, resolvedClientName, payloadClientId), sender);
       } finally {
         activeClientNameForScraping = null;
         activeClientIdForScraping = null;
@@ -990,7 +969,7 @@ class ServiceWorker {
       try {
         activeClientNameForScraping = resolvedClientName;
         activeClientIdForScraping = payloadClientId || null;
-        return await this.startBulkExtraction(message.payload, sender);
+        return await this.startBulkExtraction(withClient(message.payload, resolvedClientName, payloadClientId), sender);
       } finally {
         activeClientNameForScraping = null;
         activeClientIdForScraping = null;
@@ -1055,6 +1034,13 @@ class ServiceWorker {
     // Export jobs
     messageRouter.on(MessageType.EXPORT_JOBS, async (message) => {
       return this.exportJobs(message.payload);
+    });
+
+    // Times a content script's waits: Chrome slows timers in background tabs, not here
+    messageRouter.on(MessageType.WAIT, async (message) => {
+      const ms = Math.min(Math.max(Number(message.payload?.ms) || 0, 0), 20_000);
+      await new Promise(resolve => setTimeout(resolve, ms));
+      return { waited: true };
     });
 
     // Get settings
@@ -1373,9 +1359,6 @@ class ServiceWorker {
       if (details.reason === 'install' || details.reason === 'update') await this.reinjectContentScripts();
     });
 
-    // Server agent: never more tabs than its limit (3 by default)
-    chrome.tabs.onCreated.addListener(tab => { void this.enforceTabLimit(tab.id); });
-
     // Tab activation event
     chrome.tabs.onActivated.addListener(async (activeInfo) => {
       // Only adopt the tab as the scraper tab if it is actually a job board page.
@@ -1524,42 +1507,6 @@ class ServiceWorker {
     return true;
   }
 
-  /**
-   * Queue empty: on a server agent, put tasks that finished more than its
-   * requeue time ago (default 1 hour) back to pending, so it keeps scraping
-   * until it is stopped. Elsewhere, or with the requeue time set to 0, the
-   * once-a-day reset. Returns true when tasks went back to pending.
-   */
-  private async requeueFinishedTasksIfDue(): Promise<boolean> {
-    const server = await getServerAgentConfig();
-    if (!server || server.requeueAfterMinutes === 0) return this.checkAndResetDailyQueue();
-
-    const result = await supabaseClient.requeueFinishedTasks(server.requeueAfterMinutes);
-    if (result.error) {
-      console.error('[RecruitScout] Could not put finished queue tasks back:', result.error);
-      return false;
-    }
-    if (!result.data) return false;
-    console.log(`[RecruitScout] 🔄 ${result.data} finished queue task(s) are over ${server.requeueAfterMinutes} min old — back to pending.`);
-    return true;
-  }
-
-  /** Server agent: closes the oldest tabs past its tab limit, never the scraper tab or a new one. */
-  private tabLimitRun: Promise<void> = Promise.resolve();
-  private enforceTabLimit(newTabId?: number): Promise<void> {
-    this.tabLimitRun = this.tabLimitRun.then(async () => {
-      const server = await getServerAgentConfig();
-      if (!server) return;
-      const tabs = await chrome.tabs.query({});
-      const keep = [this.currentTabId, newTabId].filter((id): id is number => typeof id === 'number');
-      for (const id of tabsToClose(tabs.map(t => t.id).filter((id): id is number => typeof id === 'number'), keep, server.maxTabs)) {
-        console.log(`[RecruitScout] 🧹 Closing tab ${id}: over the ${server.maxTabs}-tab limit.`);
-        await chrome.tabs.remove(id).catch(() => {});
-      }
-    }).catch(err => console.warn('[RecruitScout] Tab limit check failed:', err));
-    return this.tabLimitRun;
-  }
-
   private async pollQueue(): Promise<PollResult> {
     if (this.isPollingQueue) return { found: false, reason: 'already-polling' };
     this.isPollingQueue = true;
@@ -1641,13 +1588,18 @@ class ServiceWorker {
               }
             }
 
-            // Stored-cookie mode: load a leased Indeed account before the tab opens Indeed,
-            // and never scrape logged out: with no usable account, the task waits.
+            // Stored-cookie mode: load a leased Indeed account before the tab opens Indeed.
+            // With none free, use this browser's own Indeed sign-in; never scrape
+            // logged out: with neither, the task waits.
             // Browser mode: make sure no stored account is left loaded.
             if (await usesStoredCookies(queueTask.target_site)) {
-              if (!(await ensureIndeedSession(workerId))) {
+              if (await ensureIndeedSession(workerId)) {
+                // A stored account is loaded
+              } else if (await browserSignedInToIndeed()) {
+                console.log('[RecruitScout] No stored Indeed account is free: using the Indeed account signed in to this browser.');
+              } else {
                 paused = await this.putBackAndPause(queueTask.id, taskLabel, 'no-account', NO_ACCOUNT_WAIT_MINUTES,
-                  'No usable Indeed account is free (all in use by other agents, blocked, or signed out)');
+                  'No usable Indeed account is free (all in use by other agents, blocked, or signed out) and this browser is not signed in to Indeed');
                 break;
               }
             } else {
@@ -1707,7 +1659,7 @@ class ServiceWorker {
               lastError = response.error;
             }
             // Queue is empty — check if it's a new day and reset completed tasks
-            const wasReset = await this.requeueFinishedTasksIfDue();
+            const wasReset = await this.checkAndResetDailyQueue();
             if (wasReset) {
               // Tasks were just flipped to pending — loop continues to pick them up
               console.log('[RecruitScout] 🔄 Continuing poll after daily reset...');
@@ -1809,21 +1761,45 @@ class ServiceWorker {
 
   private async waitForTabLoad(tabId: number, timeoutMs = 30000): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
+      const finish = (error?: Error) => {
         chrome.tabs.onUpdated.removeListener(listener);
-        reject(new Error('Tab load timeout'));
-      }, timeoutMs);
+        clearTimeout(timeout);
+        clearInterval(readyCheck);
+        // Give content scripts a moment to initialize
+        if (error) reject(error); else setTimeout(resolve, 2000);
+      };
 
       const listener = (tid: number, info: chrome.tabs.TabChangeInfo) => {
-        if (tid === tabId && info.status === 'complete') {
-          chrome.tabs.onUpdated.removeListener(listener);
-          clearTimeout(timeout);
-          // Give content scripts a moment to initialize
-          setTimeout(resolve, 2000);
-        }
+        if (tid === tabId && info.status === 'complete') finish();
       };
+      const timeout = setTimeout(() => finish(new Error('Tab load timeout')), timeoutMs);
+
+      // One slow ad or tracker can keep a tab "loading" for minutes with its
+      // results already there: after 10 seconds, a page that can be read is enough
+      const startedAt = Date.now();
+      const readyCheck = setInterval(async () => {
+        if (Date.now() - startedAt < PAGE_READY_AFTER_MS) return;
+        if (await this.isPageReadable(tabId)) finish();
+      }, 1000);
+
       chrome.tabs.onUpdated.addListener(listener);
     });
+  }
+
+  /** Whether the tab's page is parsed (content scripts run then), even if it is still loading resources. */
+  private async isPageReadable(tabId: number): Promise<boolean> {
+    try {
+      // pendingUrl: the tab still shows the page before this one
+      if ((await chrome.tabs.get(tabId)).pendingUrl) return false;
+      const [frame] = await chrome.scripting.executeScript({
+        target: { tabId },
+        injectImmediately: true,
+        func: () => location.href !== 'about:blank' && document.readyState !== 'loading',
+      });
+      return frame?.result === true;
+    } catch {
+      return false;
+    }
   }
 
   private async getOrCreateScraperTab(suggestedTabId?: number, targetSite?: string): Promise<number> {

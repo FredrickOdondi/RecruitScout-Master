@@ -170,6 +170,12 @@ export async function clearIndeedCookies(): Promise<number> {
   return existing.length;
 }
 
+/** Whether this browser itself is signed in to Indeed, with its own cookies. */
+export async function browserSignedInToIndeed(): Promise<boolean> {
+  const cookies = await chrome.cookies.getAll({ domain: INDEED_COOKIE_DOMAIN });
+  return loginCookieProblem(cookies) === null;
+}
+
 async function applyCookies(cookies: StoredCookie[]): Promise<{ applied: number; skipped: number }> {
   const now = Date.now() / 1000;
   let applied = 0;

@@ -195,7 +195,13 @@ class ContentScript {
       }
 
       // Extract jobs using multiple strategies
-      const jobs = await this.extractJobs(mode, options);
+      // Each job carries its client from here on, so a save that arrives late (the
+      // next task started, the background worker restarted) keeps the right one
+      const jobs = (await this.extractJobs(mode, options)).map(job => ({
+        ...job,
+        client: options?.client_name || undefined,
+        client_id: options?.client_id || undefined,
+      }));
 
       // An Indeed page with no Indeed top bar and no jobs is not an empty
       // results page (those keep the top bar): it is an interstitial whose
