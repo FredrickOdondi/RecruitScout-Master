@@ -648,9 +648,8 @@ async function enrichAndSave(jobs: any[]): Promise<{ newCount: number; skippedCo
   await storage.addJobs(finalJobs);
 
   // ── Step 6: Persist to Supabase & auto-sync to Google Sheets ─────────────
-  // Google Sheets sync runs INDEPENDENTLY of Supabase success/failure.
-  // A partial Supabase batch failure (e.g. rate-limit on one batch) must NOT
-  // block jobs from reaching the client's Google Sheet.
+  // The server adds clients' jobs to their sheets from Supabase; the sync below is
+  // only for jobs without a client.
   supabaseClient.upsertJobs(finalJobs, workerId).then(result => {
     if (result.error) {
       console.error('[RecruitScout] Supabase sync error (non-fatal for Sheets):', result.error);
@@ -675,166 +674,123 @@ function sanitizeCell(val: any): string {
   return s;
 }
 
+/**
+ * Adds jobs that belong to no client to the sheet connected directly in the extension.
+ * A client's jobs are not written from here: the server puts them in the client's sheet
+ * (scripts/sheets-sync.mjs), whichever laptop scraped them.
+ */
 async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
-  if (!jobs || jobs.length === 0) return;
-
   const engineSettings = await storage.getSettings();
-  const clientsRes = await supabaseClient.getClients();
-  const enrolledClients = (clientsRes.data || []) as any[];
+  const spreadsheetId = engineSettings.googleSheetsConfig?.spreadsheetId;
+  if (!spreadsheetId) return;
+  const sheetName = engineSettings.googleSheetsConfig?.sheetName || 'Sheet1';
+  const clientDisplayName = 'Connected Spreadsheet';
 
-  const clientJobsMap: Record<string, any[]> = {};
-  let noClientCount = 0;
+  let clientJobs = jobs.filter(job => !job.client && !job.client_id);
+  if (clientJobs.length === 0) return;
 
-  for (const job of jobs) {
-    // Its own client's sheet; the sheet connected directly only when it has no client
-    const hasClient = !!(job.client || job.client_id);
-    const clientKey = hasClient
-      ? (findClient(job, enrolledClients)?.name ?? null)
-      : (engineSettings.googleSheetsConfig?.spreadsheetId ? '__direct_sheet__' : null);
-    if (clientKey) {
-      if (!clientJobsMap[clientKey]) {
-        clientJobsMap[clientKey] = [];
+  // Filter jobs: Spanish Companies Whitelist Filter
+  const hasSpanishJobs = clientJobs.some((job: any) => job.source === 'es.indeed.com');
+  if (hasSpanishJobs) {
+    const whitelistActive = engineSettings.spanishWhitelistEnabled !== false;
+    if (whitelistActive) {
+      const spanishWhitelist = await supabaseClient.getSpanishCompanies();
+      const beforeCount = clientJobs.length;
+      clientJobs = clientJobs.filter((job: any) => {
+        if (job.source !== 'es.indeed.com') return true;
+        if (spanishWhitelist.size === 0) return false;
+        return spanishWhitelist.has((job.company || '').toLowerCase().trim());
+      });
+      const dropped = beforeCount - clientJobs.length;
+      if (dropped > 0) {
+        console.log(`[RecruitScout] 🇪🇸 Spanish whitelist: filtered out ${dropped} job(s) not in Spanish_Companies.`);
       }
-      clientJobsMap[clientKey].push(job);
-    } else {
-      noClientCount++;
     }
   }
 
-  if (noClientCount > 0) {
-    console.log(`[RecruitScout] ℹ️ ${noClientCount} job(s) saved without a Google Sheet: no client was chosen for them, or their client is not enrolled. Choose the client in the extension or on the queue task.`);
+  // Filter jobs: Recruiters Filter
+  if (engineSettings.filterRecruitersEnabled) {
+    // Only the name column is needed to recognise recruiter agencies (Recruiters has no 'Agency Name' column)
+    const recruitersRes = await supabaseClient.getRecruiters(undefined, false, ['Name']);
+    if (!recruitersRes.error && recruitersRes.data) {
+      const recruiterNames = new Set<string>();
+      for (const r of recruitersRes.data) {
+        if (r.Name) recruiterNames.add(r.Name.toLowerCase().trim());
+        if (r['Agency Name']) recruiterNames.add(r['Agency Name'].toLowerCase().trim());
+      }
+      clientJobs = clientJobs.filter((job: any) => {
+        const compName = (job.company || '').toLowerCase().trim();
+        return !recruiterNames.has(compName);
+      });
+    }
   }
 
-  const clientKeys = Object.keys(clientJobsMap);
-  if (clientKeys.length === 0) {
+  // Filter out jobs that have already been appended to THIS client's Google Sheet
+  const unsyncedJobs = clientJobs.filter((job: any) => {
+    const jobId = generateJobId(job);
+    return !_syncedJobIdsToSheets.has(sheetSyncKey(spreadsheetId, sheetName, jobId));
+  });
+
+  if (unsyncedJobs.length === 0) {
+    console.log(`[RecruitScout] ℹ️ All ${clientJobs.length} job(s) for "${clientDisplayName}" already synced to Google Sheets. Skipping duplicate append.`);
     return;
   }
 
-  for (const clientKey of clientKeys) {
-    let spreadsheetId = '';
-    let sheetName = 'Sheet1';
-    let clientDisplayName = clientKey;
+  const headers = [
+    'job_title',
+    'company',
+    'company_domain',
+    'job_location',
+    'description',
+    'job_post_url',
+    'date_posted',
+    'employment_type',
+    'salary',
+    'status',
+    'source'
+  ];
 
-    if (clientKey === '__direct_sheet__') {
-      spreadsheetId = engineSettings.googleSheetsConfig?.spreadsheetId || '';
-      sheetName = engineSettings.googleSheetsConfig?.sheetName || 'Sheet1';
-      clientDisplayName = 'Connected Spreadsheet';
-    } else {
-      const client = enrolledClients.find((c: any) => c.name?.toLowerCase().trim() === clientKey.toLowerCase().trim() || c.id === clientKey);
-      if (!client || !client.spreadsheet_id) {
-        console.warn(`[RecruitScout] Enrolled client "${clientKey}" has no connected spreadsheet_id. Skipping.`);
-        continue;
-      }
-      spreadsheetId = client.spreadsheet_id;
-      sheetName = client.sheet_name || 'Sheet1';
-      clientDisplayName = client.name;
-    }
-
-    let clientJobs = clientJobsMap[clientKey];
-
-    // Filter jobs: Spanish Companies Whitelist Filter
-    const hasSpanishJobs = clientJobs.some((job: any) => job.source === 'es.indeed.com');
-    if (hasSpanishJobs) {
-      const whitelistActive = engineSettings.spanishWhitelistEnabled !== false;
-      if (whitelistActive) {
-        const spanishWhitelist = await supabaseClient.getSpanishCompanies();
-        const beforeCount = clientJobs.length;
-        clientJobs = clientJobs.filter((job: any) => {
-          if (job.source !== 'es.indeed.com') return true;
-          if (spanishWhitelist.size === 0) return false;
-          return spanishWhitelist.has((job.company || '').toLowerCase().trim());
-        });
-        const dropped = beforeCount - clientJobs.length;
-        if (dropped > 0) {
-          console.log(`[RecruitScout] 🇪🇸 Spanish whitelist: filtered out ${dropped} job(s) not in Spanish_Companies.`);
-        }
+  // Ensure all jobs have domain
+  for (const job of unsyncedJobs) {
+    if (job.company && !job.companyDomain) {
+      const supaDomain = await fetchDomainFromSupabase(job.company);
+      if (supaDomain) {
+        job.companyDomain = supaDomain;
       }
     }
+  }
 
-    // Filter jobs: Recruiters Filter
-    if (engineSettings.filterRecruitersEnabled) {
-      // Only the name column is needed to recognise recruiter agencies (Recruiters has no 'Agency Name' column)
-      const recruitersRes = await supabaseClient.getRecruiters(undefined, false, ['Name']);
-      if (!recruitersRes.error && recruitersRes.data) {
-        const recruiterNames = new Set<string>();
-        for (const r of recruitersRes.data) {
-          if (r.Name) recruiterNames.add(r.Name.toLowerCase().trim());
-          if (r['Agency Name']) recruiterNames.add(r['Agency Name'].toLowerCase().trim());
-        }
-        clientJobs = clientJobs.filter((job: any) => {
-          const compName = (job.company || '').toLowerCase().trim();
-          return !recruiterNames.has(compName);
-        });
-      }
-    }
+  const rows = unsyncedJobs.map(job => [
+    sanitizeCell(job.title || ''),
+    sanitizeCell(job.company || ''),
+    sanitizeCell(job.companyDomain || job.companydomain || ''),
+    sanitizeCell(job.location || ''),
+    sanitizeCell(job.description || ''),
+    sanitizeCell(job.url || ''),
+    sanitizeCell(job.datePosted || job.dateposted || ''),
+    sanitizeCell(job.employmentType || job.employmenttype || ''),
+    sanitizeCell(job.salary || ''),
+    sanitizeCell(job.status || 'Active'),
+    sanitizeCell(job.source || '')
+  ]);
 
-    // Filter out jobs that have already been appended to THIS client's Google Sheet
-    const unsyncedJobs = clientJobs.filter((job: any) => {
-      const jobId = generateJobId(job);
-      return !_syncedJobIdsToSheets.has(sheetSyncKey(spreadsheetId, sheetName, jobId));
-    });
+  try {
+    // Ensure row 1 has headers (only writes headers once if empty)
+    await ensureSheetHeaders(spreadsheetId, sheetName, headers);
 
-    if (unsyncedJobs.length === 0) {
-      console.log(`[RecruitScout] ℹ️ All ${clientJobs.length} job(s) for "${clientDisplayName}" already synced to Google Sheets. Skipping duplicate append.`);
-      continue;
-    }
+    console.log(`[RecruitScout] 🚀 Appending ${unsyncedJobs.length} newly scraped job(s) to "${clientDisplayName}" (sheet: "${sheetName}")...`);
+    await appendToGoogleSheet(spreadsheetId, sheetName, rows);
+    console.log(`[RecruitScout] ✅ Successfully synced ${unsyncedJobs.length} job(s) to "${clientDisplayName}" sheet "${sheetName}" via Google Sheets API.`);
 
-    const headers = [
-      'job_title',
-      'company',
-      'company_domain',
-      'job_location',
-      'description',
-      'job_post_url',
-      'date_posted',
-      'employment_type',
-      'salary',
-      'status',
-      'source'
-    ];
-
-    // Ensure all jobs have domain
+    // Mark jobs as synced for this specific spreadsheet
     for (const job of unsyncedJobs) {
-      if (job.company && !job.companyDomain) {
-        const supaDomain = await fetchDomainFromSupabase(job.company);
-        if (supaDomain) {
-          job.companyDomain = supaDomain;
-        }
-      }
+      const jobId = generateJobId(job);
+      _syncedJobIdsToSheets.add(sheetSyncKey(spreadsheetId, sheetName, jobId));
     }
-
-    const rows = unsyncedJobs.map(job => [
-      sanitizeCell(job.title || ''),
-      sanitizeCell(job.company || ''),
-      sanitizeCell(job.companyDomain || job.companydomain || ''),
-      sanitizeCell(job.location || ''),
-      sanitizeCell(job.description || ''),
-      sanitizeCell(job.url || ''),
-      sanitizeCell(job.datePosted || job.dateposted || ''),
-      sanitizeCell(job.employmentType || job.employmenttype || ''),
-      sanitizeCell(job.salary || ''),
-      sanitizeCell(job.status || 'Active'),
-      sanitizeCell(job.source || '')
-    ]);
-
-    try {
-      // Ensure row 1 has headers (only writes headers once if empty)
-      await ensureSheetHeaders(spreadsheetId, sheetName, headers);
-
-      console.log(`[RecruitScout] 🚀 Appending ${unsyncedJobs.length} newly scraped job(s) to "${clientDisplayName}" (sheet: "${sheetName}")...`);
-      await appendToGoogleSheet(spreadsheetId, sheetName, rows);
-      console.log(`[RecruitScout] ✅ Successfully synced ${unsyncedJobs.length} job(s) to "${clientDisplayName}" sheet "${sheetName}" via Google Sheets API.`);
-
-      // Mark jobs as synced for this specific spreadsheet
-      for (const job of unsyncedJobs) {
-        const jobId = generateJobId(job);
-        _syncedJobIdsToSheets.add(sheetSyncKey(spreadsheetId, sheetName, jobId));
-      }
-      const idList = Array.from(_syncedJobIdsToSheets).slice(-5000);
-      storage.set('synced_job_ids_sheets', idList).catch(() => {});
-    } catch (err) {
-      console.error(`[RecruitScout] ❌ Live Sheets sync failed for "${clientDisplayName}":`, err);
-    }
+    const idList = Array.from(_syncedJobIdsToSheets).slice(-5000);
+    storage.set('synced_job_ids_sheets', idList).catch(() => {});
+  } catch (err) {
+    console.error(`[RecruitScout] ❌ Live Sheets sync failed for "${clientDisplayName}":`, err);
   }
 }
 
