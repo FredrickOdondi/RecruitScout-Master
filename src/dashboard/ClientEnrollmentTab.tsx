@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { SupabaseClientRecord } from '../shared/supabase';
 import { storage } from '../shared/storage';
 import { listSharedSpreadsheets, listSpreadsheetSheets, SpreadsheetSheetTab } from '../lib/export/google-sheets-api';
+import { getSheetAccess, SheetAccess, SHEETS_ACCOUNT, sheetStatus } from './sheet-access';
 
 // Icons
 const TrashIcon = () => (
@@ -52,6 +53,32 @@ const RefreshIcon = () => (
  </svg>
 );
 
+/** The address each sheet is shared with, and a button to copy it. */
+function SheetsAccount() {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(SHEETS_ACCOUNT);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch { /* clipboard blocked: the address can be selected */ }
+  };
+  return (
+    <div className="mt-2 flex items-start gap-2">
+      <code className="flex-1 min-w-0 break-all select-all font-mono text-xs text-gray-900 bg-white border border-gray-200 rounded px-2 py-1.5">{SHEETS_ACCOUNT}</code>
+      <button
+        type="button"
+        onClick={copy}
+        aria-label="Copy the address to share sheets with"
+        className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-gray-200 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+      >
+        {copied ? <CheckIcon /> : <CopyIcon />}
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  );
+}
+
 interface ClientEnrollmentTabProps {
  sendMessage: (msg: any) => Promise<any>;
 }
@@ -63,6 +90,7 @@ export default function ClientEnrollmentTab({ sendMessage }: ClientEnrollmentTab
   const [loadingSheets, setLoadingSheets] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [access, setAccess] = useState<SheetAccess[] | null>(null);
  const [tableMissing, setTableMissing] = useState(false);
  const [copiedSql, setCopiedSql] = useState(false);
 
@@ -190,6 +218,16 @@ export default function ClientEnrollmentTab({ sendMessage }: ClientEnrollmentTab
     }).catch(() => {});
   }, []);
 
+  // The server checks every sheet each minute, so a newly shared one turns green by itself
+  const loadAccess = () => getSheetAccess().then(setAccess).catch(() => setAccess(null));
+  useEffect(() => {
+    loadAccess();
+    const timer = setInterval(loadAccess, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const blocked = clients.map(client => ({ name: client.name, fix: sheetStatus(client, access).fix })).filter(b => b.fix);
+  const fixes = [...new Set(blocked.map(b => b.fix))]; // clients with the same problem share a line
+
   const handleSetActiveClient = async (clientName: string, clientSheetId?: string, clientSheetName?: string) => {
     setActiveClient(clientName);
     try {
@@ -231,14 +269,14 @@ export default function ClientEnrollmentTab({ sendMessage }: ClientEnrollmentTab
   if (res && res.error) {
   setError(res.error);
   } else {
-  setSuccessMsg(`Enrolled "${name.trim()}". New jobs for this client now sync to its sheet.`);
+  setSuccessMsg(`Enrolled "${name.trim()}". New jobs reach its sheet once the sheet is shared.`);
   handleSetActiveClient(clientData.name, cleanSheetId, clientData.sheet_name);
   setName('');
   setSpreadsheetId('');
   setAvailableSheets([]);
   setSheetName('Sheet1');
   fetchClients(true);
-  setTimeout(() => setSuccessMsg(null), 5000);
+  setTimeout(() => setSuccessMsg(null), 10000);
   }
   } catch (err: any) {
   setError(err.message ||'Error enrolling client');
@@ -505,6 +543,13 @@ CREATE POLICY"Allow public read and write" ON public.clients FOR ALL USING (true
  )}
  </div>
 
+  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
+    <p className="text-xs text-gray-700 leading-relaxed">
+      <strong className="font-semibold text-gray-900">Share the sheet first.</strong> In Google Sheets, click Share and add this address as Editor. Jobs can't be added without it.
+    </p>
+    <SheetsAccount />
+  </div>
+
  {error && !tableMissing && (
  <div className="text-xs bg-red-50 text-red-600 border border-red-200 rounded-lg p-3">
  {error}
@@ -537,7 +582,7 @@ CREATE POLICY"Allow public read and write" ON public.clients FOR ALL USING (true
  <p className="text-xs text-gray-500 mt-0.5">Manage custom syncing profiles and Sheets outputs.</p>
  </div>
  <button 
- onClick={() => fetchClients()}
+ onClick={() => { fetchClients(); loadAccess(); }}
  disabled={loading}
  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100 disabled:bg-subtle disabled:text-fg-subtle transition-all"
  >
@@ -558,11 +603,24 @@ CREATE POLICY"Allow public read and write" ON public.clients FOR ALL USING (true
  </div>
  ) : (
  <div className="flex-1 flex flex-col space-y-3">
- <div className="p-3 bg-accent-subtle border border-stroke-card rounded-xl flex items-start gap-2.5">
-  <div className="text-xs text-blue-900 leading-relaxed">
- <strong className="font-semibold">Live sync is on for every client.</strong> All clients with a connected Google Sheet have live sync active simultaneously. When tasks are bulk queued across multiple clients in the Command Center, scraped jobs are dynamically routed to each client's specific Google Sheet in real-time.
- </div>
- </div>
+  {blocked.length > 0 ? (
+    <div role="status" className="p-3 bg-warning-bg border border-stroke-card rounded-xl text-xs text-warning-fg leading-relaxed">
+      <strong className="font-semibold">
+        {blocked.length === 1 ? "1 client's jobs can't reach its sheet." : `${blocked.length} clients' jobs can't reach their sheets.`}
+      </strong>{' '}
+      They're kept safe and added once this is fixed:
+      <ul className="mt-1.5 space-y-0.5">
+        {fixes.map(fix => (
+          <li key={fix}><span className="font-semibold">{blocked.filter(b => b.fix === fix).map(b => b.name).join(', ')}</span>: {fix}</li>
+        ))}
+      </ul>
+      <SheetsAccount />
+    </div>
+  ) : (
+    <div className="p-3 bg-accent-subtle border border-stroke-card rounded-xl text-xs text-accent-subtle-fg leading-relaxed">
+      New jobs are added to each client's own sheet automatically, about 10 minutes after they're scraped.
+    </div>
+  )}
 
  <div className="overflow-x-auto rounded-lg border border-gray-200 flex-1">
  <table className="w-full text-left text-xs text-gray-700 min-w-[600px]">
@@ -576,22 +634,14 @@ CREATE POLICY"Allow public read and write" ON public.clients FOR ALL USING (true
  <tbody className="divide-y divide-gray-200 bg-white">
  {clients.map((client) => {
  const hasSheet = Boolean(client.spreadsheet_id && client.spreadsheet_id.trim() !== '');
+ const status = sheetStatus(client, access);
  const isDefault = activeClient ? activeClient === client.name : (clients.length === 1);
  return (
  <tr key={client.id} className="hover:bg-gray-50">
  <td className="px-4 py-3">
  <div className="flex items-center gap-2 flex-wrap">
  <div className="font-semibold text-gray-900">{client.name}</div>
- {hasSheet ? (
- <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
- <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
- Live sync active
- </span>
- ) : (
- <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
- No sheet linked
- </span>
- )}
+ <span className={`badge ${status.badge}`}>{status.label}</span>
  {isDefault && (
  <span className="text-xs text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200 font-medium" title="Default target for manual popup scrapes">
  Popup default
