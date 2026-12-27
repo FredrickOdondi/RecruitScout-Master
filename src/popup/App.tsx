@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from'react';
 import { MessageType, ExtensionMessage } from'../shared/types';
+import SheetsWarning, { useSheetsStatus } from '../shared/SheetsWarning';
 import'./styles/globals.css';
 
 export default function App() {
@@ -109,6 +110,8 @@ export default function App() {
  });
  }
 
+  const [sheetsStatus, setSheetsStatus] = useSheetsStatus(sendMessage);
+
   /** Says why a queue check didn't start a task. */
   function explainPoll(res: any) {
     if (!res || res.foundTask) return;
@@ -205,6 +208,7 @@ export default function App() {
  </header>
 
  <div className="flex-1 p-4 space-y-3">
+ <SheetsWarning status={sheetsStatus} onStatus={setSheetsStatus} send={sendMessage} />
  {/* Swarm card */}
  <section className="card p-4 space-y-4">
  <div className="flex items-center justify-between gap-3">
@@ -290,10 +294,17 @@ export default function App() {
  {settings.activeClientName || (settings.googleSheetsConfig?.spreadsheetId ? 'Connected sheet' : 'Queue tasks only')}
  </div>
  </div>
+ {sheetsStatus?.problem ? (
+ <span className="badge bg-neutral-badge text-fg-muted shrink-0">
+ <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
+ Not sending
+ </span>
+ ) : (
  <span className="badge badge-success shrink-0">
  <span className="w-1.5 h-1.5 rounded-full bg-success-fg" aria-hidden="true" />
  Live
  </span>
+ )}
  </section>
  </div>
 

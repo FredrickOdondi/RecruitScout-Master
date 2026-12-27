@@ -2853,6 +2853,10 @@ var MessageType = {
   SUPABASE_GET_QUEUE: "SUPABASE_GET_QUEUE",
   SUPABASE_GET_AGENTS: "SUPABASE_GET_AGENTS",
   SHEETS_SYNC: "SHEETS_SYNC",
+  /** Whether jobs are waiting for a Google Sheet, and why */
+  SHEETS_STATUS: "SHEETS_STATUS",
+  /** Ask for Google sign-in, then send the waiting jobs */
+  SHEETS_SIGN_IN: "SHEETS_SIGN_IN",
   // Supabase Client Management operations
   SUPABASE_GET_CLIENTS: "SUPABASE_GET_CLIENTS",
   SUPABASE_ENROLL_CLIENT: "SUPABASE_ENROLL_CLIENT",

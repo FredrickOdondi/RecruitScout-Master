@@ -4,6 +4,7 @@ import JobsTab from'../popup/components/JobsTab';
 import ExportTab from'../popup/components/ExportTab';
 import { supabaseClient } from'../shared/supabase';
 import { BlueCcClient } from'../shared/bluecc';
+import SheetsWarning, { useSheetsStatus } from '../shared/SheetsWarning';
 
 // Icons 
 import { Server, Settings, Search, Database, Download, Cloud, Briefcase, Users, Activity, ChevronLeft, LogOut, Menu, Hexagon, LayoutDashboard, Network, Sun, Moon, Cookie, MonitorDown, X, MessageSquare } from 'lucide-react';
@@ -333,6 +334,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
  },'*');
  });
  }
+
+ const [sheetsStatus, setSheetsStatus] = useSheetsStatus(bridgeSendMessage);
  
  useEffect(() => {
  const session = supabaseClient.getSession();
@@ -800,6 +803,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     </button>
   </div>
   </header>
+  <SheetsWarning status={sheetsStatus} onStatus={setSheetsStatus} send={bridgeSendMessage} className="mx-4 mt-4 md:mx-6 shrink-0" />
 
   <div className={`flex-1 min-h-0 ${activeTab === 'assistant' || activeTab === 'graph' || activeTab === 'leads' || activeTab === 'leads-flow' || activeTab === 'blue' ? 'overflow-hidden p-0 flex flex-col' : 'overflow-y-auto p-4 md:p-6 lg:p-8'}`}>
 

@@ -7,7 +7,7 @@ import { MESSAGE_TIMEOUT } from '../shared/constants';
 import { parseDomain } from '../shared/utils';
 import { supabaseClient, SUPABASE_URL as SHARED_SUPABASE_URL } from '../shared/supabase';
 import { googleSheetsClient } from '../lib/export/google-sheets';
-import { ensureSheetHeaders, appendToGoogleSheet } from '../lib/export/google-sheets-api';
+import { getGoogleAuthToken } from '../lib/export/google-sheets-api';
 import {
   ensureIndeedSession,
   browserSignedInToIndeed,
@@ -19,7 +19,8 @@ import {
 import { jobId } from '../shared/job-id';
 import { chooseCompanyDomain, domainMatchesCompany, sameCompanyName } from './company-domain';
 import { searchBaseUrl, isIndeedAccountSite } from './search-site';
-import { findClient, sheetSyncKey, stampClient } from './client-routing';
+import { findClient, stampClient, type RoutedClient } from './client-routing';
+import { getSheetsStatus, retryHeldRows, sendToSheets, type SheetRow } from './sheets-sync';
 
 function hostOf(url: string): string {
   try { return new URL(url).hostname; } catch { return ''; }
@@ -36,15 +37,11 @@ const _domainCache = new Map<string, string>();
 let activeClientNameForScraping: string | null = null;
 let activeClientIdForScraping: string | null = null;
 
-// Track job IDs already appended to Google Sheets to avoid duplicate rows
-const _syncedJobIdsToSheets = new Set<string>();
-
-// Pre-load already synced IDs from storage
-storage.get<string[]>('synced_job_ids_sheets').then(saved => {
-  if (Array.isArray(saved)) {
-    saved.forEach(id => _syncedJobIdsToSheets.add(id));
-  }
-}).catch(() => {});
+/** The enrolled clients, or null when they could not be read. */
+async function enrolledClientsOrNull(): Promise<RoutedClient[] | null> {
+  const res = await supabaseClient.getClients();
+  return res.error ? null : ((res.data || []) as any[]);
+}
 
 /** True when Indeed tasks should load a stored account instead of the browser's own sign-in. */
 async function usesStoredCookies(targetSite?: string): Promise<boolean> {
@@ -710,6 +707,8 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
     return;
   }
 
+  const rows: SheetRow[] = [];
+
   for (const clientKey of clientKeys) {
     let spreadsheetId = '';
     let sheetName = 'Sheet1';
@@ -768,33 +767,8 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
       }
     }
 
-    // Filter out jobs that have already been appended to THIS client's Google Sheet
-    const unsyncedJobs = clientJobs.filter((job: any) => {
-      const jobId = generateJobId(job);
-      return !_syncedJobIdsToSheets.has(sheetSyncKey(spreadsheetId, sheetName, jobId));
-    });
-
-    if (unsyncedJobs.length === 0) {
-      console.log(`[RecruitScout] ℹ️ All ${clientJobs.length} job(s) for "${clientDisplayName}" already synced to Google Sheets. Skipping duplicate append.`);
-      continue;
-    }
-
-    const headers = [
-      'job_title',
-      'company',
-      'company_domain',
-      'job_location',
-      'description',
-      'job_post_url',
-      'date_posted',
-      'employment_type',
-      'salary',
-      'status',
-      'source'
-    ];
-
     // Ensure all jobs have domain
-    for (const job of unsyncedJobs) {
+    for (const job of clientJobs) {
       if (job.company && !job.companyDomain) {
         const supaDomain = await fetchDomainFromSupabase(job.company);
         if (supaDomain) {
@@ -803,39 +777,32 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
       }
     }
 
-    const rows = unsyncedJobs.map(job => [
-      sanitizeCell(job.title || ''),
-      sanitizeCell(job.company || ''),
-      sanitizeCell(job.companyDomain || job.companydomain || ''),
-      sanitizeCell(job.location || ''),
-      sanitizeCell(job.description || ''),
-      sanitizeCell(job.url || ''),
-      sanitizeCell(job.datePosted || job.dateposted || ''),
-      sanitizeCell(job.employmentType || job.employmenttype || ''),
-      sanitizeCell(job.salary || ''),
-      sanitizeCell(job.status || 'Active'),
-      sanitizeCell(job.source || '')
-    ]);
-
-    try {
-      // Ensure row 1 has headers (only writes headers once if empty)
-      await ensureSheetHeaders(spreadsheetId, sheetName, headers);
-
-      console.log(`[RecruitScout] 🚀 Appending ${unsyncedJobs.length} newly scraped job(s) to "${clientDisplayName}" (sheet: "${sheetName}")...`);
-      await appendToGoogleSheet(spreadsheetId, sheetName, rows);
-      console.log(`[RecruitScout] ✅ Successfully synced ${unsyncedJobs.length} job(s) to "${clientDisplayName}" sheet "${sheetName}" via Google Sheets API.`);
-
-      // Mark jobs as synced for this specific spreadsheet
-      for (const job of unsyncedJobs) {
-        const jobId = generateJobId(job);
-        _syncedJobIdsToSheets.add(sheetSyncKey(spreadsheetId, sheetName, jobId));
-      }
-      const idList = Array.from(_syncedJobIdsToSheets).slice(-5000);
-      storage.set('synced_job_ids_sheets', idList).catch(() => {});
-    } catch (err) {
-      console.error(`[RecruitScout] ❌ Live Sheets sync failed for "${clientDisplayName}":`, err);
+    for (const job of clientJobs) {
+      rows.push({
+        jobId: generateJobId(job),
+        client: clientKey === '__direct_sheet__' ? null : clientDisplayName,
+        spreadsheetId,
+        sheetName,
+        url: job.url || '',
+        // In the order of SHEET_HEADERS
+        cells: [
+          sanitizeCell(job.title || ''),
+          sanitizeCell(job.company || ''),
+          sanitizeCell(job.companyDomain || job.companydomain || ''),
+          sanitizeCell(job.location || ''),
+          sanitizeCell(job.description || ''),
+          sanitizeCell(job.url || ''),
+          sanitizeCell(job.datePosted || job.dateposted || ''),
+          sanitizeCell(job.employmentType || job.employmenttype || ''),
+          sanitizeCell(job.salary || ''),
+          sanitizeCell(job.status || 'Active'),
+          sanitizeCell(job.source || '')
+        ]
+      });
     }
   }
+
+  if (rows.length > 0) await sendToSheets(rows);
 }
 
 /** Outcome of one queue check, so the popup can say why nothing ran. */
@@ -1041,6 +1008,18 @@ class ServiceWorker {
       const ms = Math.min(Math.max(Number(message.payload?.ms) || 0, 0), 20_000);
       await new Promise(resolve => setTimeout(resolve, ms));
       return { waited: true };
+    });
+
+    // Google Sheets: are jobs waiting, and why
+    messageRouter.on(MessageType.SHEETS_STATUS, async () => getSheetsStatus());
+
+    // Google sign-in from the warning's button, then send what is waiting
+    messageRouter.on(MessageType.SHEETS_SIGN_IN, async () => {
+      // A token without Sheets access would be reused and refused again
+      await new Promise<void>(resolve => chrome.identity.clearAllCachedAuthTokens(() => resolve()));
+      // If sign-in fails, the retry below records why
+      await getGoogleAuthToken(true).catch(err => console.warn('[RecruitScout] Google sign-in failed:', err?.message || err));
+      return retryHeldRows(enrolledClientsOrNull, true);
     });
 
     // Get settings
@@ -1394,6 +1373,7 @@ class ServiceWorker {
         this.pollQueue();
         this.pingHeartbeat();
         this.pollBridgeCommands();
+        retryHeldRows(enrolledClientsOrNull).catch(err => console.error('[RecruitScout] Resending jobs to Google Sheets failed:', err));
       }
     });
   }

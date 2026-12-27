@@ -5,9 +5,14 @@ export default defineManifest({
   manifest_version: 3,
   name: 'RecruitScout - Job Data Extractor',
   version: packageJson.version,
+  // Fixes the extension's ID to gajoiiobkogkdboceidieeioggjenehp on every computer.
+  // Without it Chrome makes the ID from the folder path, and Google only signs in the ID
+  // registered for the client_id below. This is the public half; it is not a secret.
+  key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAy0NMy+vIQ09NV8aMepekoxSZrax9RHqduOIIn0bAGqxbezXAtpcENExigQhLMzhfy4sELAH+PWui19C7eyldk9Xa2gZUvNJUvfI0Hk6Jy5SXGrgdT5eCPwCLUd8WDCxtkbBQTrnhvG9ioPx6WAAy27AKjm8K47cOaRDXT3lXxWFBw63nY+E6Ck/HpMdli7aFkgfeOZpi2WYOzidW4m6LSftljxeG87TfoBU5gzFlwUWrzUhPHs8bS5IUTPLiFnn2D2ZPmjLeBFGxefcpXlEJEkmrIlbXJ/Y6qmx7SI+wxdIFr6qNLWuW6h82spyTJSJjtOujH0Y1DPXL6O3tkUtFAQIDAQAB',
   description: 'Extract job listing data from any job board website with a single click. Supports LinkedIn, Indeed, Glassdoor, and 20+ other platforms.',
   permissions: [
     'storage',
+    'unlimitedStorage', // rows held for a Google Sheet must not be lost to the 10 MB limit
     'activeTab',
     'tabs',
     'scripting',

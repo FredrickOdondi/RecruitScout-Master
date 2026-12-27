@@ -156,6 +156,17 @@ export interface ExtensionSettings {
   filterRecruitersEnabled?: boolean;
 }
 
+/** Why jobs could not be written to a Google Sheet. */
+export type SheetsProblemKind = 'sign-in' | 'not-registered' | 'no-access' | 'other';
+
+export interface SheetsSyncStatus {
+  /** Jobs waiting to be written to a sheet */
+  held: number;
+  problem: { kind: SheetsProblemKind; message: string; clients: string[] } | null;
+  /** When the sheets were last tried (ms) */
+  triedAt: number;
+}
+
 // Message types
 export const MessageType = {
   GET_STATE: 'GET_STATE',
@@ -202,6 +213,10 @@ export const MessageType = {
   SUPABASE_GET_QUEUE: 'SUPABASE_GET_QUEUE',
   SUPABASE_GET_AGENTS: 'SUPABASE_GET_AGENTS',
   SHEETS_SYNC: 'SHEETS_SYNC',
+  /** Whether jobs are waiting for a Google Sheet, and why */
+  SHEETS_STATUS: 'SHEETS_STATUS',
+  /** Ask for Google sign-in, then send the waiting jobs */
+  SHEETS_SIGN_IN: 'SHEETS_SIGN_IN',
   // Supabase Client Management operations
   SUPABASE_GET_CLIENTS: 'SUPABASE_GET_CLIENTS',
   SUPABASE_ENROLL_CLIENT: 'SUPABASE_ENROLL_CLIENT',
