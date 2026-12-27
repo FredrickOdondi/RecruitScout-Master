@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 // @ts-expect-error plain JavaScript, run by node on the server
-import { cell, HEADERS, linkKey, syncAll, toRow } from '../../scripts/sheets-sync.mjs';
+import { cell, checkAccess, HEADERS, linkKey, syncAll, toRow } from '../../scripts/sheets-sync.mjs';
 
 const job = (n: number, client: string) => ({
   id: `in-${n}-${client}`, client, title: `Job ${n}`, company: 'Acme', source: 'indeed',
@@ -73,6 +73,28 @@ describe('syncAll', () => {
     await syncAll({ db, sheets, dryRun: true, log: () => {} });
     expect(titles('drd/Sheet1')).toEqual([]);
     expect(marked.size).toBe(0);
+  });
+});
+
+describe('checkAccess', () => {
+  const list = clients.map((c, i) => ({ ...c, id: `id-${i}` }));
+
+  it('records what it found for each linked sheet, and keeps the last answer when Google fails', async () => {
+    const saved: any[] = [];
+    await checkAccess({
+      db: { clients: async () => list, saveAccess: async (rows: any[]) => { saved.push(...rows); } },
+      sheets: { access: async (_id: string, tab: string) => {
+        if (tab === 'Torino') throw new Error('503');
+        return tab === 'Milano' ? 'not-shared' : 'ok';
+      } },
+      log: () => {},
+    });
+    expect(saved.map(r => [r.client_id, r.state])).toEqual([['id-0', 'ok'], ['id-1', 'not-shared']]);
+  });
+
+  it('never stops the sync', async () => {
+    const db = { clients: async () => list, saveAccess: async () => { throw new Error('404 no table'); } };
+    await expect(checkAccess({ db, sheets: { access: async () => 'ok' }, log: () => {} })).resolves.toBeUndefined();
   });
 });
 

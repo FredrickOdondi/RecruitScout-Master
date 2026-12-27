@@ -46,7 +46,9 @@ async function request(url, init = {}) {
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
   if (!res.ok) {
-    throw new Error(`${res.status} ${body?.error?.message || body?.error_description || body?.message || text.slice(0, 200)}`);
+    const err = new Error(`${res.status} ${body?.error?.message || body?.error_description || body?.message || text.slice(0, 200)}`);
+    err.status = res.status;
+    throw err;
   }
   return body;
 }
@@ -55,7 +57,7 @@ export async function googleToken(email, privateKey) {
   const part = o => Buffer.from(JSON.stringify(o)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const unsigned = `${part({ alg: 'RS256', typ: 'JWT' })}.${part({
-    iss: email, scope: 'https://www.googleapis.com/auth/spreadsheets',
+    iss: email, scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.metadata.readonly',
     aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
   })}`;
   const assertion = `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(privateKey.replace(/\\n/g, '\n'), 'base64url')}`;
@@ -71,7 +73,22 @@ export function googleSheets(token) {
   const values = (id, path, init = {}) => request(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${path}`, {
     ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
   });
+  const read = url => request(url, { headers: { Authorization: `Bearer ${token}` } });
   return {
+    /** 'ok', or why jobs can't be added: 'not-shared', 'view-only' or 'no-tab'. */
+    access: async (id, tab) => {
+      let file;
+      try {
+        file = await read(`https://www.googleapis.com/drive/v3/files/${id}?fields=capabilities/canEdit&supportsAllDrives=true`);
+      } catch (err) {
+        if (err.status === 404) return 'not-shared'; // Drive's answer for a file this account can't see
+        throw err;
+      }
+      if (!file.capabilities?.canEdit) return 'view-only';
+      const { sheets } = await read(`https://sheets.googleapis.com/v4/spreadsheets/${id}?fields=sheets.properties.title`);
+      // Google ignores case in tab names
+      return sheets.some(s => s.properties.title.toLowerCase() === tab.toLowerCase()) ? 'ok' : 'no-tab';
+    },
     links: async (id, tab) => ((await values(id, tabRange(tab, `!${URL_COLUMN}:${URL_COLUMN}`))).values || []).map(r => r[0]).filter(Boolean),
     append: (id, tab, rows) => values(id, tabRange(tab, ':append?valueInputOption=USER_ENTERED'), {
       method: 'POST', body: JSON.stringify({ majorDimension: 'ROWS', values: rows }),
@@ -82,13 +99,39 @@ export function googleSheets(token) {
 export function database(url, key) {
   const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
   return {
-    clients: () => request(`${url}/rest/v1/clients?select=name,spreadsheet_id,sheet_name`, { headers }),
+    clients: () => request(`${url}/rest/v1/clients?select=id,name,spreadsheet_id,sheet_name`, { headers }),
     waiting: name => request(`${url}/rest/v1/jobs_awaiting_sheet?client=eq.${encodeURIComponent(name)}&order=created_at&limit=${JOBS_PER_CLIENT}`, { headers }),
+    saveAccess: rows => request(`${url}/rest/v1/sheet_access`, {
+      method: 'POST', headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(rows),
+    }),
     markAdded: (jobs, spreadsheetId) => request(`${url}/rest/v1/sheet_sync`, {
       method: 'POST', headers: { ...headers, Prefer: 'resolution=ignore-duplicates,return=minimal' },
       body: JSON.stringify(jobs.map(j => ({ job_id: j.id, spreadsheet_id: spreadsheetId }))),
     }),
   };
+}
+
+/** Records which clients' sheets can be written to, for the Clients page. Never stops the sync. */
+export async function checkAccess({ db, sheets, log = console.log }) {
+  try {
+    const clients = (await db.clients()).filter(c => c.spreadsheet_id?.trim());
+    const rows = await Promise.all(clients.map(async c => {
+      const spreadsheet_id = c.spreadsheet_id.trim();
+      const sheet_name = c.sheet_name || 'Sheet1';
+      try {
+        const state = await sheets.access(spreadsheet_id, sheet_name);
+        return { client_id: c.id, spreadsheet_id, sheet_name, state, checked_at: new Date().toISOString() };
+      } catch (err) {
+        log(`${c.name}: could not check its sheet's access. ${err.message}`); // the last answer stays
+        return null;
+      }
+    }));
+    const known = rows.filter(Boolean);
+    if (known.length) await db.saveAccess(known);
+  } catch (err) {
+    log(`Sheet access not saved. ${err.message}`);
+  }
 }
 
 /** One pass over every client. One client's refused sheet does not stop the others. */
@@ -138,11 +181,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   for (const [name, value] of Object.entries({ SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, GOOGLE_SA_EMAIL, GOOGLE_SA_PRIVATE_KEY })) {
     if (!value) { console.error(`${name} is not set`); process.exit(1); }
   }
-  const failed = await syncAll({
-    db: database(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY),
-    sheets: googleSheets(await googleToken(GOOGLE_SA_EMAIL, GOOGLE_SA_PRIVATE_KEY)),
-    dryRun: DRY_RUN === '1',
-    log: line => console.log(`[${new Date().toISOString()}] ${line}`),
-  });
+  const db = database(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const sheets = googleSheets(await googleToken(GOOGLE_SA_EMAIL, GOOGLE_SA_PRIVATE_KEY));
+  const log = line => console.log(`[${new Date().toISOString()}] ${line}`);
+  const dryRun = DRY_RUN === '1';
+  if (!dryRun) await checkAccess({ db, sheets, log });
+  const failed = await syncAll({ db, sheets, dryRun, log });
   process.exitCode = failed ? 1 : 0;
 }
