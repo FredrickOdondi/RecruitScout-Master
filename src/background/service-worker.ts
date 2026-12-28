@@ -1470,9 +1470,9 @@ class ServiceWorker {
     let lastError: string | undefined;
     let paused: AgentPause | undefined;
     try {
+      if (this.activeRuns > 0) return { found: false, reason: 'busy' };
       const state = stateManager.getState();
       if (state.status === 'running') {
-        if (this.activeRuns > 0) return { found: false, reason: 'busy' };
         // Saved as running, but nothing is running here (the worker restarted mid-task)
         console.log('[RecruitScout] Clearing a stale "running" state left by an interrupted run.');
         await stateManager.setState({ status: 'idle' });
@@ -1480,6 +1480,10 @@ class ServiceWorker {
 
       const settings = await storage.getSettings();
       if (!settings.pollingEnabled) return { found: false, reason: 'polling-off' };
+
+      // Stop also turns polling off, so it has been started again since: forget that stop.
+      // Nothing is running here that still has to see it.
+      this.abortRequested = false;
 
       // Paused after a block (the same browser and IP would only be blocked
       // again) or while no Indeed account is free
@@ -1719,6 +1723,7 @@ class ServiceWorker {
     return new Promise((resolve, reject) => {
       const finish = (error?: Error) => {
         chrome.tabs.onUpdated.removeListener(listener);
+        chrome.tabs.onRemoved.removeListener(onClosed);
         clearTimeout(timeout);
         clearInterval(readyCheck);
         // Give content scripts a moment to initialize
@@ -1727,6 +1732,10 @@ class ServiceWorker {
 
       const listener = (tid: number, info: chrome.tabs.TabChangeInfo) => {
         if (tid === tabId && info.status === 'complete') finish();
+      };
+      // Stop closes the scraper tab: end the wait there, so the agent can be started again at once
+      const onClosed = (tid: number) => {
+        if (tid === tabId) finish(new Error('Scraper tab closed'));
       };
       const timeout = setTimeout(() => finish(new Error('Tab load timeout')), timeoutMs);
 
@@ -1739,6 +1748,7 @@ class ServiceWorker {
       }, 1000);
 
       chrome.tabs.onUpdated.addListener(listener);
+      chrome.tabs.onRemoved.addListener(onClosed);
     });
   }
 

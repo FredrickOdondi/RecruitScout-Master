@@ -112,6 +112,7 @@ export default function App() {
   /** Says why a queue check didn't start a task. */
   function explainPoll(res: any) {
     if (!res || res.foundTask) return;
+    const pending = res.counts?.pending ?? 0;
     const running = res.counts?.running ?? 0;
     switch (res.reason) {
       case 'busy':
@@ -133,7 +134,9 @@ export default function App() {
         alert(`Couldn't read the queue. ${res.error || 'Check your connection and try again.'}`);
         break;
       default:
-        alert(running > 0
+        alert(pending > 0
+          ? `${pending} task${pending === 1 ? ' is' : 's are'} pending, but this agent could not take ${pending === 1 ? 'it' : 'any'}: assigned to another worker, or just taken by one. It keeps checking in the background.`
+          : running > 0
           ? `No pending tasks. ${running} task${running === 1 ? ' is' : 's are'} running on other agents. Tasks stuck for over 3 hours are released automatically.`
           : 'No pending tasks in the queue. The agent keeps listening in the background.');
     }
