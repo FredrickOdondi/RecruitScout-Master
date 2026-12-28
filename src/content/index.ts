@@ -8,7 +8,7 @@ import { TrovolavoroExtractor } from './extraction/trovolavoro-extractor';
 import { ClickThroughExtractor } from './extraction/click-extractor';
 import { detectChallenge } from './challenge-detector';
 import { indeedSignedIn } from './indeed-signin';
-import { SalaryParser } from './extraction/salary-parser';
+import { parseSalaryInDescription } from '../shared/salary';
 import { NLPExtractor } from './extraction/nlp-extractor';
 import { JobData, ExtensionMessage, MessageType } from '../shared/types';
 import { generateId } from '../shared/utils';
@@ -303,7 +303,7 @@ class ContentScript {
 
       // Parse salary if not already present
       if (!enhanced.salary && enhanced.description) {
-        const salary = SalaryParser.parse(enhanced.description);
+        const salary = parseSalaryInDescription(enhanced.description);
         if (salary) {
           enhanced.salary = salary;
         }

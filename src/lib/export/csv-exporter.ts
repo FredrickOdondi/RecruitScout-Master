@@ -1,3 +1,4 @@
+import { formatSalary } from '../../shared/salary';
 import { JobData } from '../../shared/types';
 import { escapeCSVValue, truncateText } from '../../shared/utils';
 
@@ -41,7 +42,7 @@ export class CSVExporter {
         let value: any;
 
         if (field === 'salary' && job.salary) {
-          value = this.formatSalary(job.salary);
+          value = formatSalary(job.salary);
         } else if (field === 'description' && !includeMetadata && job.description) {
           value = truncateText(job.description.replace(/[\r\n]+/g, ' '), 500);
         } else {
@@ -89,20 +90,6 @@ export class CSVExporter {
       'extractedAt',
       'status',
     ];
-  }
-
-  /**
-   * Format salary for CSV
-   */
-  private static formatSalary(salary: NonNullable<JobData['salary']>): string {
-    const parts: string[] = [];
-
-    if (salary.min) parts.push(`$${salary.min.toLocaleString()}`);
-    if (salary.max) parts.push(`$${salary.max.toLocaleString()}`);
-    if (salary.currency) parts.push(salary.currency);
-    if (salary.period) parts.push(`/${salary.period}`);
-
-    return parts.join(' ');
   }
 
   /**

@@ -26,10 +26,10 @@ export function linkKey(url) {
   return jk ? jk[1].toLowerCase() : (url || '').trim();
 }
 
-/** Text for a cell: never read as a formula, and within Google's 50,000 character limit. */
+/** Text for a cell: never read as a formula or an amount ("€28,000" is 28 euros to an Italian sheet), and within Google's 50,000 character limit. */
 export function cell(value) {
   let s = String(value ?? '').trim();
-  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  if (/^[=+\-@€$£]/.test(s)) s = `'${s}`;
   return s.length > 49000 ? `${s.slice(0, 49000)}\n...[truncated]` : s;
 }
 

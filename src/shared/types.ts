@@ -40,7 +40,7 @@ export interface SalaryInfo {
   raw?: string;
 }
 
-export type SalaryPeriod = 'hourly' | 'monthly' | 'yearly' | 'weekly';
+export type SalaryPeriod = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 // Extraction state
 export interface ExtractionState {

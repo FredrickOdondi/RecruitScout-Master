@@ -1,6 +1,6 @@
 import { JobData } from '../../shared/types';
 import { generateId } from '../../shared/utils';
-import { SalaryParser } from './salary-parser';
+import { parseSalary } from '../../shared/salary';
 
 export class SpanishIndeedExtractor {
   static extractAllJobs(): JobData[] {
@@ -77,7 +77,7 @@ export class SpanishIndeedExtractor {
           location,
           url: url || window.location.href,
           employmentType: employmentTypeStr ? this.normalizeEmploymentType(employmentTypeStr.toLowerCase()) : undefined,
-          salary: salaryRaw ? SalaryParser.parse(salaryRaw) : undefined,
+          salary: parseSalary(salaryRaw) || undefined,
           description: this.cleanHtmlSnippet(snippet),
           datePostedRaw: result.formattedRelativeTime || result.pubDate,
           source: 'es.indeed.com',

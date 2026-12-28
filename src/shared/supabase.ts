@@ -1,3 +1,4 @@
+import { formatSalary } from './salary';
 import { JobData, BulkQueueRecord, ClientRecord, EmailLogRecord } from './types';
 import { jobId } from './job-id';
 
@@ -73,17 +74,6 @@ export class SupabaseClient {
    * Format JobData to SupabaseJob
    */
   private formatJob(job: JobData & { workerId?: string }): SupabaseJob {
-    // Format salary as string (matches CSV export format)
-    let salaryString = '';
-    if (job.salary) {
-      const parts: string[] = [];
-      if (job.salary.min) parts.push(`$${job.salary.min.toLocaleString()}`);
-      if (job.salary.max) parts.push(`$${job.salary.max.toLocaleString()}`);
-      if (job.salary.currency) parts.push(job.salary.currency);
-      if (job.salary.period) parts.push(`/${job.salary.period}`);
-      salaryString = parts.join(' ') || job.salary.raw || '';
-    }
-
     // One row per Indeed job per client (see job-id.ts)
     const id = jobId(job.url, job.title, job.company, job.client);
 
@@ -96,7 +86,7 @@ export class SupabaseClient {
       employmenttype: job.employmentType ?? null,
       url: job.url,
       dateposted: job.datePosted ?? null,
-      salary: salaryString ?? null,
+      salary: formatSalary(job.salary),
       source: job.source,
       extractedat: job.extractedAt,
       status: job.status ?? null,
