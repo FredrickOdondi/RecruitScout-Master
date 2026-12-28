@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { toRow } from '../../scripts/sheets-sync.mjs';
+import { CSVExporter } from '../../src/lib/export/csv-exporter';
+import { XLSXExporter } from '../../src/lib/export/xlsx-exporter';
+import { cloudValue } from '../../src/popup/components/ExportTab';
 import { IndeedExtractor } from '../../src/content/extraction/indeed-extractor';
 import { formatSalary, parseAmount, parseSalary, parseSalaryInDescription, rereadSalary } from '../../src/shared/salary';
 
@@ -71,5 +74,28 @@ describe('from the Indeed page to the sheet', () => {
     expect(formatSalary(cuoco.salary)).toBe('€1,500 - €2,000 per month');
     expect(formatSalary(barista.salary)).toBe('');
     expect(toRow({ salary: '€28,000' })[8]).toBe("'€28,000");
+  });
+});
+
+describe('exports', () => {
+  const saved = '€1,500 - €2,000 per month';
+  const job = (salary: any) => ({ id: '1', title: 'Cuoco', company: 'Rossi', url: 'u', source: 'indeed', extractedAt: '', salary }) as any;
+  it.each([
+    ['a database job on the Export page', saved],
+    ['a database job in the assistant', { raw: saved }],
+    ['a job just scraped', { min: 1500, max: 2000, currency: 'EUR', period: 'monthly', raw: '1.500 € - 2.000 € al mese' }],
+  ])('keep the salary of %s', (_, salary) => {
+    const options = { fields: ['title', 'salary'] as any };
+    expect(CSVExporter.export([job(salary)], options)).toContain(`Cuoco,"${saved}"`);
+    expect(XLSXExporter.exportAsExcelXML([job(salary)], options)).toContain(saved);
+    expect(XLSXExporter.export([job(salary)], options)).toContain(saved);
+  });
+  it('find database columns whatever their capitals', () => {
+    const row = { title: 'Cuoco', companydomain: 'rossi.it', dateposted: '2026-12-28', employmenttype: 'full-time', salary: saved } as any;
+    expect(['title', 'companyDomain', 'datePosted', 'employmentType', 'salary', 'location'].map(f => cloudValue(row, f)))
+      .toEqual(['Cuoco', 'rossi.it', '2026-12-28', 'full-time', saved, '']);
+  });
+  it('leave it empty when there is none', () => {
+    expect(CSVExporter.export([job(undefined)], { fields: ['title', 'salary'] as any })).toContain('Cuoco,\n');
   });
 });

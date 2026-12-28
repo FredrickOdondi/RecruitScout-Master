@@ -10,7 +10,7 @@ export class GoogleSheetsClient {
     let cleanText = typeof text === 'string' ? text.trim() : String(text).trim();
     
     // Prevent Google Sheets from interpreting text as a formula
-    if (/^[=+\-@]/.test(cleanText)) {
+    if (/^[=+\-@€$£]/.test(cleanText)) {
       cleanText = "'" + cleanText;
     }
     

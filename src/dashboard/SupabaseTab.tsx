@@ -111,7 +111,7 @@ const ALLOWED_CATEGORIES = [
 function sanitizeCell(val: string | undefined | null): string {
  if (!val) return'';
  let s = String(val).trim();
- if (/^[=+\-@]/.test(s)) s ="'" + s;
+ if (/^[=+\-@€$£]/.test(s)) s ="'" + s;
  if (s.length > 49000) s = s.substring(0, 49000) +'\n...[truncated]';
  return s;
 }
