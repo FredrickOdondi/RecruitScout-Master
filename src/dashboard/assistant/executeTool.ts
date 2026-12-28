@@ -197,36 +197,27 @@ export async function executeTool(name: string, rawArgs: unknown, ctx: ToolConte
       }
 
       case 'diagnose_swarm': {
-        const [queueRes, agentsRes, sessionsRes, settings, counts] = await Promise.all([
+        const [queueRes, agentsRes, settings, counts] = await Promise.all([
           supabaseClient.getQueueStatus(),
           supabaseClient.getActiveAgents(),
-          supabaseClient.callUserRpc<any[]>('list_indeed_sessions'),
           bridge(ctx, { type: MessageType.GET_SETTINGS }),
           supabaseClient.getQueueCounts(),
         ]);
         const queue = queueCounts(queueRes.data || []);
-        const sessions = Array.isArray(sessionsRes.data) ? sessionsRes.data : [];
         const agents = agentsRes.data || [];
         const recent = agents.filter((a: any) => a.last_ping && Date.now() - new Date(a.last_ping).getTime() < 5 * 60 * 1000);
         return ok({
           queue: { ...queue, pending_total: counts.pending, running_total: counts.running },
           agents: { total: agents.length, seen_last_5_min: recent.length, recent: recent.map((a: any) => a.worker_id || a.id) },
-          indeed: {
-            total: sessions.length,
-            active: sessions.filter((s: any) => s.status === 'active').length,
-            blocked: sessions.filter((s: any) => s.status === 'blocked').length,
-            leased: sessions.filter((s: any) => s.leased_until && new Date(s.leased_until) > new Date()).length,
-          },
           this_browser: settings.error
             ? { extension: settings.error }
-            : { pollingEnabled: settings.data?.pollingEnabled, worker: settings.data?.friendName, indeedCookieMode: settings.data?.indeedCookieMode ?? 'stored' },
+            : { pollingEnabled: settings.data?.pollingEnabled, worker: settings.data?.friendName },
         }, 'Checked the swarm', {
           kind: 'stats',
           items: [
             { label: 'Pending', value: counts.pending, tone: counts.pending ? 'warning' : 'neutral' },
             { label: 'Running', value: counts.running },
             { label: 'Agents online', value: recent.length, tone: recent.length ? 'success' : 'danger' },
-            { label: 'Indeed blocked', value: sessions.filter((s: any) => s.status === 'blocked').length },
           ],
         });
       }
@@ -578,30 +569,6 @@ export async function executeTool(name: string, rawArgs: unknown, ctx: ToolConte
         });
         if (!response.ok) return fail(`Google Sheets returned HTTP ${response.status}.`);
         return ok({ synced: jobs.length }, `Sent ${plural(jobs.length, 'job')} to ${client.name}`);
-      }
-
-      // ── Indeed accounts ──────────────────────────────────────────────────
-      case 'list_indeed_sessions': {
-        const res = await supabaseClient.callUserRpc<any[]>('list_indeed_sessions');
-        if (res.error) return fail(res.error);
-        const rows = res.data || [];
-        return ok(rows, `${plural(rows.length, 'Indeed account')}`, {
-          kind: 'table',
-          columns: ['Account', 'Status', 'Agent', 'Errors'],
-          rows: rows.map((s: any) => [s.account_label || s.id.slice(0, 8), s.status, s.leased_by || '', s.error_count ?? 0]),
-        });
-      }
-
-      case 'reactivate_indeed_session': {
-        const res = await supabaseClient.callUserRpc('reactivate_indeed_session', { p_session_id: args.session_id });
-        if (res.error) return fail(res.error);
-        return ok({ reactivated: args.session_id }, 'Reactivated the account');
-      }
-
-      case 'force_release_indeed_session': {
-        const res = await supabaseClient.callUserRpc('force_release_indeed_session', { p_session_id: args.session_id });
-        if (res.error) return fail(res.error);
-        return ok({ released: args.session_id }, 'Released the account');
       }
 
       // ── Recruiters and leads ─────────────────────────────────────────────

@@ -13,8 +13,7 @@ export default defineManifest({
     'scripting',
     'offscreen',
     'alarms',
-    'identity',
-    'cookies'
+    'identity'
   ],
   oauth2: {
     client_id: '115904503078-uo6086fg23p32frupfkqsgg6432nps2r.apps.googleusercontent.com',

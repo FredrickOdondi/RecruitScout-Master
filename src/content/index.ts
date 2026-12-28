@@ -186,14 +186,6 @@ class ContentScript {
         return { success: false, blocked: true, reason: challengeBefore, count: 0, jobs: [] };
       }
 
-      // A stored Indeed account was loaded but the page is signed out: its
-      // cookies no longer log in. Report it before scraping, so the agent can
-      // switch accounts and reload this page.
-      if (options?.expectSignedIn && indeedSignedIn() === false) {
-        console.warn(`[RecruitScout] 🔑 Signed out on ${window.location.href} although a stored account was loaded.`);
-        return { success: false, signedOut: true, count: 0, jobs: [] };
-      }
-
       // Extract jobs using multiple strategies
       // Each job carries its client from here on, so a save that arrives late (the
       // next task started, the background worker restarted) keeps the right one

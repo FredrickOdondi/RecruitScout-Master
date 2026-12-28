@@ -14,7 +14,7 @@ const CHALLENGE_TITLES = [
   /^un momento/i,
   /^attention required/i,
   /^additional verification required/i,
-  // Indeed's Cloudflare page, served (HTTP 403) to datacenter IPs such as the VPS
+  // Indeed's Cloudflare page, served (HTTP 403) to some IPs
   /^security check\s*[-–|]\s*indeed/i,
 ];
 

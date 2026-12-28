@@ -6,13 +6,11 @@ export default function App() {
  const [state, setState] = useState<any>({ status:'idle' });
  const [settings, setSettings] = useState<any>({});
  const [isLoading, setIsLoading] = useState(true);
- const [indeedSession, setIndeedSession] = useState<{ active: boolean; label: string | null }>({ active: false, label: null });
 
  // Load initial data
  useEffect(() => {
  loadData();
  loadSettings();
- loadIndeedSession();
  }, []);
 
  // Listen for state and setting changes
@@ -23,9 +21,6 @@ export default function App() {
  }
  if (changes.recruitscout_settings?.newValue) {
  setSettings(changes.recruitscout_settings.newValue);
- }
- if (changes.recruitscout_indeed_lease) {
- loadIndeedSession();
  }
  };
 
@@ -58,11 +53,6 @@ export default function App() {
  } catch {
  // Graceful fallback
  }
- }
-
- async function loadIndeedSession() {
- const res = await sendMessage<any>({ type: MessageType.INDEED_SESSION_STATUS });
- if (res) setIndeedSession(res);
  }
 
  async function updateSetting(key: string, value: any) {
@@ -123,9 +113,6 @@ export default function App() {
         break;
       case 'polling-off':
         alert('Swarm connect is off. Turn it on to pull tasks from the queue.');
-        break;
-      case 'no-account':
-        alert(`No usable Indeed account is free (all in use, blocked or signed out), and this browser is not signed in to Indeed, so this agent is not scraping logged out. It checks again at ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'a few minutes from now'}. Sign in to Indeed in this browser, or add or reactivate accounts in Indeed accounts.`);
         break;
       case 'blocked':
         alert(`This agent was blocked by a bot check and is pausing until ${res.retryAt ? new Date(res.retryAt).toLocaleTimeString() : 'later'}. Its task went back to the queue.`);
@@ -241,40 +228,6 @@ export default function App() {
  />
  </div>
 
- {/* How Indeed tasks sign in: this browser's own account, or a stored account from the table */}
- <div className="pt-4 border-t border-stroke-divider space-y-2">
- <div className="flex items-center justify-between gap-2">
- <h3 className="text-sm font-medium" id="indeed-mode-label">Indeed sign-in</h3>
- {settings.indeedCookieMode !== 'browser' && (
- <span className={`badge ${indeedSession.active ? 'badge-success' : 'bg-neutral-badge text-fg-muted'}`}>
- <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true" />
- {indeedSession.active ? (indeedSession.label || 'In use') : 'None loaded'}
- </span>
- )}
- </div>
- <div role="radiogroup" aria-labelledby="indeed-mode-label" className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-subtle">
- {([['browser', 'This browser'], ['stored', 'Stored accounts']] as const).map(([mode, label]) => {
- const selected = (settings.indeedCookieMode ?? 'stored') === mode;
- return (
- <button
- key={mode}
- type="button"
- role="radio"
- aria-checked={selected}
- onClick={() => updateSetting('indeedCookieMode', mode)}
- className={`tab justify-center ${selected ? 'tab-active' : 'tab-inactive'}`}
- >
- {label}
- </button>
- );
- })}
- </div>
- <p className="text-xs text-fg-subtle">
- {settings.indeedCookieMode === 'browser'
- ? 'Indeed tasks use the account signed in to this Chrome profile.'
- : 'Indeed queue and bulk tasks load one of your saved accounts. While they run, it replaces the Indeed sign-in in this Chrome profile. If none is free, queue tasks use this browser\'s own sign-in.'}
- </p>
- </div>
  </section>
 
  {/* Sheets sync card */}

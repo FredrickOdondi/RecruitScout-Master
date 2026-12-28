@@ -111,7 +111,7 @@ const McpAccessPanel: React.FC = () => {
           <h3 id="mcp-heading" className="text-xs font-semibold text-gray-900">Connect an AI agent (MCP)</h3>
           <p className="text-xs text-gray-500 mt-0.5">
             Give Claude or another MCP client a personal URL. It can then do everything you can do here: the queue and agents,
-            jobs, clients and Sheets, recruiters and lead emails, Indeed accounts, Blue.cc, the database and the Assistant chat.
+            jobs, clients and Sheets, recruiters and lead emails, Blue.cc, the database and the Assistant chat.
           </p>
         </div>
       </div>

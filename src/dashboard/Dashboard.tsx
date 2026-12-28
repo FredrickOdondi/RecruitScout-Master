@@ -6,7 +6,7 @@ import { supabaseClient } from'../shared/supabase';
 import { BlueCcClient } from'../shared/bluecc';
 
 // Icons 
-import { Server, Settings, Search, Database, Download, Cloud, Briefcase, Users, Activity, ChevronLeft, LogOut, Menu, Hexagon, LayoutDashboard, Network, Sun, Moon, Cookie, MonitorDown, X, MessageSquare } from 'lucide-react';
+import { Server, Settings, Search, Database, Download, Cloud, Briefcase, Users, Activity, ChevronLeft, LogOut, Menu, Hexagon, LayoutDashboard, Network, Sun, Moon, MonitorDown, X, MessageSquare } from 'lucide-react';
 import { setThemeColor, useInstallPrompt } from './pwa';
 
 // Each tab is its own chunk, downloaded the first time it is opened. On a slow
@@ -14,7 +14,6 @@ import { setThemeColor, useInstallPrompt } from './pwa';
 const OverviewTab = lazy(() => import('./OverviewTab').then(m => ({ default: m.OverviewTab })));
 const GraphTab = lazy(() => import('./GraphTab').then(m => ({ default: m.GraphTab })));
 const AssistantTab = lazy(() => import('./assistant/AssistantTab'));
-const IndeedSessionsTab = lazy(() => import('./IndeedSessionsTab'));
 const SupabaseTab = lazy(() => import('./SupabaseTab'));
 const ClientEnrollmentTab = lazy(() => import('./ClientEnrollmentTab'));
 const LeadsManagementTab = lazy(() => import('./LeadsManagementTab'));
@@ -240,7 +239,6 @@ export default function Dashboard({ onLogout }: DashboardProps) {
       { id: 'assistant', label: 'Assistant', icon: <MessageSquare size={20} /> },
       { id: 'overview', label: 'Overview', icon: <LayoutDashboard size={20} /> },
       { id: 'search', label: 'Queue', icon: <Search size={20} /> },
-      { id: 'indeed-sessions', label: 'Indeed accounts', icon: <Cookie size={20} /> },
     ]},
     { group: 'Data', items: [
       { id: 'jobs', label: 'Jobs', icon: <Database size={20} />, badge: jobs.length },
@@ -257,7 +255,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
   ];
 
   const tabTitles: Record<string, string> = {
-    assistant: 'Assistant', overview: 'Overview', search: 'Queue', 'indeed-sessions': 'Indeed accounts', settings: 'Settings', jobs: 'Jobs', export: 'Export and sync',
+    assistant: 'Assistant', overview: 'Overview', search: 'Queue', settings: 'Settings', jobs: 'Jobs', export: 'Export and sync',
     graph: 'Knowledge graph', supabase: 'Database', clients: 'Clients', leads: 'Leads',
     'leads-flow': 'Leads flow', blue: 'Blue.cc workspaces',
   };
@@ -812,9 +810,6 @@ export default function Dashboard({ onLogout }: DashboardProps) {
  <Lazy><OverviewTab /></Lazy>
  )}
 
- {activeTab === 'indeed-sessions' && (
-  <Lazy><IndeedSessionsTab /></Lazy>
- )}
 
  {activeTab === 'graph' && (
   <Lazy><GraphTab /></Lazy>
@@ -1332,19 +1327,6 @@ export default function Dashboard({ onLogout }: DashboardProps) {
  />
  </div>
 
- <div className="space-y-1.5">
- <label htmlFor="indeed-cookie-mode" className="text-xs font-medium text-gray-900">Indeed sign-in</label>
- <select
- id="indeed-cookie-mode"
- value={settings.indeedCookieMode ?? 'stored'}
- onChange={e => updateSetting('indeedCookieMode', e.target.value)}
- className="w-full bg-white border border-gray-200 rounded-md px-3 py-2 text-xs text-gray-900"
- >
- <option value="stored">Stored accounts (cookies from indeed_scraper_sessions)</option>
- <option value="browser">This browser's own Indeed sign-in</option>
- </select>
- <p className="text-xs text-gray-500">Applies to Indeed queue and bulk tasks on this agent. Trovolavoro always uses the browser.</p>
- </div>
  </div>
 
  <div className="space-y-3 pt-4 border-t border-gray-200 mt-2">
