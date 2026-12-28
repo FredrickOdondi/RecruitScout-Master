@@ -42,7 +42,6 @@ const SUGGESTIONS: { area: string; prompts: string[] }[] = [
   { area: 'Queue', prompts: ['Queue Software Engineer and Data Analyst in Milan on Indeed', 'Reset finished queue tasks'] },
   { area: 'Leads', prompts: ['Match recruiters to new jobs and draft the top 3 emails'] },
   { area: 'Clients', prompts: ['Which clients have no sheet connected?'] },
-  { area: 'Indeed', prompts: ['Which Indeed accounts are blocked or expired?'] },
   { area: 'Blue.cc', prompts: ['Summarise the Scrapers board on Blue.cc'] },
 ];
 
@@ -55,7 +54,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
  * Every one is a full request the Assistant carries out with its tools.
  */
 const COMMANDS: { cmd: string; hint: string; prompt: string }[] = [
-  { cmd: 'diagnose', hint: 'Why the swarm is or isn\'t scraping', prompt: 'Diagnose the swarm: queue, agents, Indeed accounts and this browser\'s engine. Tell me what is blocking scraping and fix what you can.' },
+  { cmd: 'diagnose', hint: 'Why the swarm is or isn\'t scraping', prompt: 'Diagnose the swarm: queue, agents and this browser\'s engine. Tell me what is blocking scraping and fix what you can.' },
   { cmd: 'status', hint: 'Platform overview in numbers', prompt: 'Give me the platform overview with the key numbers.' },
   { cmd: 'queue', hint: 'Queue scrape tasks: titles, location', prompt: 'Queue these job titles on Indeed: ' },
   { cmd: 'tasks', hint: 'Queue tasks by status', prompt: 'Show the queue broken down by status, and list the failed and running tasks.' },
@@ -70,7 +69,6 @@ const COMMANDS: { cmd: string; hint: string; prompt: string }[] = [
   { cmd: 'emails', hint: 'Lead emails sent recently', prompt: 'Show the lead emails sent in the last 7 days: recruiter, address and number of jobs.' },
   { cmd: 'clients', hint: 'Clients and their sheets', prompt: 'List clients and which ones have no sheet connected.' },
   { cmd: 'sync', hint: 'Sync jobs to client sheets', prompt: 'Sync the latest jobs to every client\'s Google Sheet.' },
-  { cmd: 'indeed', hint: 'Indeed account health', prompt: 'Which Indeed accounts are in use, blocked or expired?' },
   { cmd: 'blue', hint: 'Blue.cc boards', prompt: 'Summarise my Blue.cc workspaces and what changed recently.' },
   { cmd: 'export', hint: 'Download jobs as a file', prompt: 'Export the latest 1000 jobs as CSV.' },
   { cmd: 'db', hint: 'Ask anything of the database', prompt: 'From the database: ' },

@@ -8,14 +8,6 @@ import { parseDomain } from '../shared/utils';
 import { supabaseClient, SUPABASE_URL as SHARED_SUPABASE_URL } from '../shared/supabase';
 import { googleSheetsClient } from '../lib/export/google-sheets';
 import { ensureSheetHeaders, appendToGoogleSheet } from '../lib/export/google-sheets-api';
-import {
-  ensureIndeedSession,
-  browserSignedInToIndeed,
-  markIndeedSessionHealthy,
-  rotateIndeedSession,
-  releaseIndeedSession,
-  getIndeedSessionStatus,
-} from './indeed-session';
 import { jobId } from '../shared/job-id';
 import { chooseCompanyDomain, domainMatchesCompany, sameCompanyName } from './company-domain';
 import { searchBaseUrl, isIndeedAccountSite } from './search-site';
@@ -45,13 +37,6 @@ storage.get<string[]>('synced_job_ids_sheets').then(saved => {
     saved.forEach(id => _syncedJobIdsToSheets.add(id));
   }
 }).catch(() => {});
-
-/** True when Indeed tasks should load a stored account instead of the browser's own sign-in. */
-async function usesStoredCookies(targetSite?: string): Promise<boolean> {
-  if (targetSite === 'trovolavoro') return false;
-  const settings = await storage.getSettings();
-  return settings.indeedCookieMode !== 'browser';
-}
 
 async function resolveActiveClientName(payloadClientId?: string, payloadClientName?: string): Promise<string | null> {
   if (payloadClientName && payloadClientName.trim() !== '') {
@@ -797,9 +782,9 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
 /** Outcome of one queue check, so the popup can say why nothing ran. */
 type PollResult = {
   found: boolean;
-  reason?: 'busy' | 'already-polling' | 'polling-off' | 'no-tasks' | 'error' | 'blocked' | 'no-account';
+  reason?: 'busy' | 'already-polling' | 'polling-off' | 'no-tasks' | 'error' | 'blocked';
   error?: string;
-  /** With reason 'blocked' or 'no-account': when this agent takes tasks again. */
+  /** With reason 'blocked': when this agent takes tasks again. */
   retryAt?: string;
 };
 
@@ -811,23 +796,13 @@ class ScrapeBlockedError extends Error {
   }
 }
 
-/** Stored-cookie mode with no usable Indeed account free: never scrape logged out. */
-class NoIndeedAccountError extends Error {
-  constructor(message = 'No usable Indeed account is free') {
-    super(message);
-    this.name = 'NoIndeedAccountError';
-  }
-}
-
-/** How long an agent stays off the queue after a block, so it does not burn through accounts. */
+/** How long an agent stays off the queue after a block: the same browser and IP would only be blocked again. */
 const BLOCK_COOLDOWN_MINUTES = 20;
-/** How long an agent waits for an Indeed account to come free before checking again. */
-const NO_ACCOUNT_WAIT_MINUTES = 5;
 /** How long a tab gets to finish loading before a page that is readable is taken as loaded. */
 const PAGE_READY_AFTER_MS = 10_000;
 /** Until when, and why, this agent takes no queue tasks. */
 const PAUSED_KEY = 'recruitscout_paused';
-type AgentPause = { until: string; reason: 'blocked' | 'no-account' };
+type AgentPause = { until: string; reason: 'blocked' };
 
 /**
  * Background Service Worker - Main orchestration hub
@@ -917,11 +892,6 @@ class ServiceWorker {
         console.log(`[RecruitScout] START_BULK_EXTRACTION: assigned to client "${resolvedClientName}" for live Google Sheets sync.`);
       }
 
-      const useStored = await usesStoredCookies(message.payload?.options?.target_site);
-      if (useStored) {
-        await ensureIndeedSession(await this.getActiveWorkerId());
-      }
-
       try {
         activeClientNameForScraping = resolvedClientName;
         activeClientIdForScraping = payloadClientId || null;
@@ -929,7 +899,6 @@ class ServiceWorker {
       } finally {
         activeClientNameForScraping = null;
         activeClientIdForScraping = null;
-        if (useStored) await releaseIndeedSession().catch(() => {});
       }
     });
 
@@ -1007,9 +976,6 @@ class ServiceWorker {
     // Update settings
     messageRouter.on(MessageType.UPDATE_SETTINGS, async (message) => {
       await storage.setSettings(message.payload);
-      if (message.payload?.indeedCookieMode === 'browser') {
-        await releaseIndeedSession().catch(() => {});
-      }
       return await storage.getSettings();
     });
 
@@ -1278,11 +1244,6 @@ class ServiceWorker {
       return await supabaseClient.deleteClient(message.payload);
     });
 
-    // Which Indeed account (cookies) this browser is using, for the popup
-    messageRouter.on(MessageType.INDEED_SESSION_STATUS, async () => {
-      return await getIndeedSessionStatus();
-    });
-
     messageRouter.on('FORCE_POLL_QUEUE' as any, async () => {
       const result = await this.pollQueue();
       const counts = result.found ? null : await supabaseClient.getQueueCounts();
@@ -1485,16 +1446,14 @@ class ServiceWorker {
       // Nothing is running here that still has to see it.
       this.abortRequested = false;
 
-      // Paused after a block (the same browser and IP would only be blocked
-      // again) or while no Indeed account is free
+      // Paused after a block: the same browser and IP would only be blocked again
       const pause = (await chrome.storage.local.get(PAUSED_KEY))[PAUSED_KEY] as AgentPause | undefined;
       if (pause && Date.parse(pause.until) > Date.now()) {
         // Said once per pause, so the log shows why no task is taken
         if (this.loggedPauseUntil !== pause.until) {
           this.loggedPauseUntil = pause.until;
           const minutesLeft = Math.ceil((Date.parse(pause.until) - Date.now()) / 60_000);
-          const why = pause.reason === 'blocked' ? 'after a block' : 'waiting for a free Indeed account';
-          console.log(`[RecruitScout] ⏸️ Agent paused ${why} until ${pause.until} (${minutesLeft} min left); not taking queue tasks.`);
+          console.log(`[RecruitScout] ⏸️ Agent paused after a block until ${pause.until} (${minutesLeft} min left); not taking queue tasks.`);
         }
         return { found: false, reason: pause.reason, retryAt: pause.until };
       }
@@ -1548,24 +1507,6 @@ class ServiceWorker {
               }
             }
 
-            // Stored-cookie mode: load a leased Indeed account before the tab opens Indeed.
-            // With none free, use this browser's own Indeed sign-in; never scrape
-            // logged out: with neither, the task waits.
-            // Browser mode: make sure no stored account is left loaded.
-            if (await usesStoredCookies(queueTask.target_site)) {
-              if (await ensureIndeedSession(workerId)) {
-                // A stored account is loaded
-              } else if (await browserSignedInToIndeed()) {
-                console.log('[RecruitScout] No stored Indeed account is free: using the Indeed account signed in to this browser.');
-              } else {
-                paused = await this.putBackAndPause(queueTask.id, taskLabel, 'no-account', NO_ACCOUNT_WAIT_MINUTES,
-                  'No usable Indeed account is free (all in use by other agents, blocked, or signed out) and this browser is not signed in to Indeed');
-                break;
-              }
-            } else {
-              await releaseIndeedSession();
-            }
-
             let tabId = this.currentTabId;
             if (!tabId) {
               let startUrl = 'https://it.indeed.com';
@@ -1593,13 +1534,10 @@ class ServiceWorker {
 
               const wasAborted = this.abortRequested || !(await storage.getSettings()).pollingEnabled;
               await supabaseClient.markTaskComplete(queueTask.id, wasAborted);
-              if (!wasAborted) await markIndeedSessionHealthy();
             } catch (jobError) {
               // Not failed tasks: put them back for any agent, and keep this one off the queue for a while
               if (jobError instanceof ScrapeBlockedError) {
                 paused = await this.putBackAndPause(queueTask.id, taskLabel, 'blocked', BLOCK_COOLDOWN_MINUTES, jobError.message);
-              } else if (jobError instanceof NoIndeedAccountError) {
-                paused = await this.putBackAndPause(queueTask.id, taskLabel, 'no-account', NO_ACCOUNT_WAIT_MINUTES, jobError.message);
               } else {
                 console.error('[RecruitScout] Remote Job Failed:', jobError);
                 await supabaseClient.markTaskComplete(queueTask.id, true);
@@ -1635,10 +1573,6 @@ class ServiceWorker {
         }
       }
     } finally {
-      // Queue drained or polling stopped: give the Indeed account back
-      if (foundTask) {
-        await releaseIndeedSession().catch(() => {});
-      }
       this.isPollingQueue = false;
     }
     if (paused) return { found: true, reason: paused.reason, retryAt: paused.until };
@@ -2022,8 +1956,6 @@ class ServiceWorker {
 
       let result: any = null;
       let extractionFailed = false;
-      let signedOut = false;
-      let challenged = false;
 
       try {
         // Indeed sent the tab to its sign-in site: not a results page, so not "0 jobs, done"
@@ -2031,22 +1963,16 @@ class ServiceWorker {
         if (url.includes('indeed.') && isIndeedAccountSite(hostOf(landedOn))) {
           throw new Error(`Indeed redirected the search to ${hostOf(landedOn)}`);
         }
-        // With a stored account loaded, the page must be signed in
-        const expectSignedIn = url.includes('indeed.') && (await getIndeedSessionStatus()).active;
         result = await messageRouter.sendToContent(tabId, {
           type: MessageType.EXTRACT_JOBS,
-          payload: { mode, options: { ...options, expectSignedIn } },
+          payload: { mode, options },
         });
 
         if (!result) {
           extractionFailed = true;
-        } else if (result.signedOut) {
-          extractionFailed = true;
-          signedOut = true;
         } else if (result.blocked) {
           // Jobs found before the challenge were already saved by the page's checkpoints
           extractionFailed = true;
-          challenged = true;
           blockReason = result.reason || 'bot challenge';
           console.warn(`[RecruitScout] 🛑 Bot challenge on page ${pageCount}: ${blockReason}`);
         }
@@ -2058,10 +1984,7 @@ class ServiceWorker {
       if (this.abortRequested) break; // Check after every await
 
       if (extractionFailed) {
-        // Dead cookies are the account's fault, not the page's: switching
-        // accounts does not use up the page's retries (each switch blocks one
-        // account, so it ends when none is left)
-        if (!signedOut) consecutiveRetries++;
+        consecutiveRetries++;
         if (consecutiveRetries > 3) {
           console.error(`[RecruitScout] ❌ Exceeded maximum consecutive recovery retries (3) on page ${pageCount}. Halting.`);
           if (blockReason) throw new ScrapeBlockedError(blockReason, pageCount);
@@ -2086,21 +2009,6 @@ class ServiceWorker {
 
         console.log(`[RecruitScout] 🔄 Recovery [Attempt ${consecutiveRetries}/3]: Block/Cloudflare detected on page ${pageCount}. Recreating tab to bypass...`);
 
-        // If this agent is using a leased Indeed account, report the block and
-        // switch to the next free account before the fresh tab loads.
-        if (signedOut) {
-          console.warn(`[RecruitScout] 🔑 Page ${pageCount} is signed out: the stored account's cookies no longer log in.`);
-          const rotated = await rotateIndeedSession(`Signed out on page ${pageCount}: the stored cookies no longer log in (${recoveryUrl})`, true);
-          if (!rotated) throw new NoIndeedAccountError('Every free Indeed account is signed out, blocked or in use');
-          console.log('[RecruitScout] 🔄 Recovery: switched to the next Indeed account.');
-        } else if (challenged) {
-          // A bot challenge is about this browser and IP, not the account:
-          // switching accounts would only get good accounts blocked
-          console.log('[RecruitScout] 🔄 Recovery: bot challenge — retrying in a fresh tab with the same account.');
-        } else if (url.includes('indeed.')) {
-          const rotated = await rotateIndeedSession(`Page ${pageCount} failed to load or answer: ${recoveryUrl}`);
-          if (rotated) console.log('[RecruitScout] 🔄 Recovery: switched to another Indeed account.');
-        }
         console.log(`[RecruitScout] 🔄 Recovery: Closing blocked tab ID ${tabId}...`);
         try {
           await chrome.tabs.remove(tabId);
@@ -2228,8 +2136,6 @@ class ServiceWorker {
       } catch { /* tab may already be closed */ }
       this.currentTabId = null;
     }
-
-    await releaseIndeedSession().catch(() => {});
 
     console.log('[RecruitScout] 🛑 Abort flag set — engine stopped.');
     return { success: true };

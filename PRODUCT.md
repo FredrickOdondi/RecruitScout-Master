@@ -13,7 +13,7 @@ The RecruitScout internal operations team (the owner and agents such as "Silvio"
 RecruitScout finds new job vacancies at scale (Indeed Italy and Spain, Trovolavoro) and turns them into two outputs: live job feeds in each client's Google Sheet, and lead emails offering matching vacancies to Italian recruitment agencies. Success means fresh, deduplicated jobs reaching the right sheets and recruiters with minimal manual work.
 
 ## Positioning
-A distributed scraping swarm (Chrome extension agents claiming tasks from a shared queue, optionally signed in with stored Indeed accounts), combined with lead matching that pairs each vacancy with recruiters by specialty and location.
+A distributed scraping swarm (Chrome extension agents claiming tasks from a shared queue), combined with lead matching that pairs each vacancy with recruiters by specialty and location.
 
 ## Operating Context
 - Chrome extension (popup and background agent) on several operators' machines; agents claim tasks from the Supabase `BulkQueue`.
@@ -24,7 +24,7 @@ A distributed scraping swarm (Chrome extension agents claiming tasks from a shar
 
 ## Capabilities and Constraints
 - The Assistant may act on everything in the platform, but deletes, bulk changes, outgoing emails and Sheets syncs, and agent controls require an explicit Approve click. Routine changes run immediately.
-- Sign-in, passwords, Indeed cookies, API keys and Google OAuth consent stay human-only.
+- Sign-in, passwords, API keys and Google OAuth consent stay human-only.
 - Lead emails are written in Italian; the UI is in English.
 - The OpenAI key must live on the server, never in a client bundle.
 

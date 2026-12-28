@@ -138,12 +138,6 @@ export interface ExtensionSettings {
   friendName?: string;
   pollingEnabled?: boolean;
   instanceId?: string;
-  /**
-   * How Indeed scraping signs in. 'browser' uses this Chrome profile's own Indeed sign-in;
-   * 'stored' (default) loads one of the accounts saved in indeed_scraper_sessions for queue
-   * and bulk tasks.
-   */
-  indeedCookieMode?: 'browser' | 'stored';
   googleSheetsConfig?: {
     webAppUrl: string;
     spreadsheetId: string;
@@ -167,7 +161,6 @@ export const MessageType = {
   GET_JOBS: 'GET_JOBS',
   ADD_JOBS: 'ADD_JOBS',
   WAIT: 'WAIT',
-  INDEED_SESSION_STATUS: 'INDEED_SESSION_STATUS',
   UPDATE_JOB: 'UPDATE_JOB',
   DELETE_JOBS: 'DELETE_JOBS',
   EXPORT_JOBS: 'EXPORT_JOBS',

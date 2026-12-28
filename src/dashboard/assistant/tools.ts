@@ -42,14 +42,14 @@ export const ASSISTANT_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'diagnose_swarm', label: 'Diagnose the swarm', risk: 'read',
-    description: 'One-shot health check: queue counts, online agents, Indeed account health and this browser\'s engine settings.',
+    description: 'One-shot health check: queue counts, online agents and this browser\'s engine settings.',
     parameters: obj(),
   },
   {
     name: 'open_dashboard_view', label: 'Open a dashboard view', risk: 'read',
     description: 'Switch the dashboard to a tab so the user can see it.',
     parameters: obj({
-      view: str('Tab to open', { enum: ['overview', 'search', 'indeed-sessions', 'jobs', 'export', 'graph', 'supabase', 'clients', 'leads', 'leads-flow', 'blue', 'settings'] }),
+      view: str('Tab to open', { enum: ['overview', 'search', 'jobs', 'export', 'graph', 'supabase', 'clients', 'leads', 'leads-flow', 'blue', 'settings'] }),
     }, ['view']),
   },
 
@@ -220,7 +220,6 @@ export const ASSISTANT_TOOLS: ToolDefinition[] = [
     description: 'Change this browser\'s extension settings. Pass only the fields to change.',
     parameters: obj({
       pollingEnabled: bool(), friendName: str('Worker ID'),
-      indeedCookieMode: str('Indeed sign-in: this browser or stored accounts', { enum: ['browser', 'stored'] }),
       activeClientName: str(), filterRecruitersEnabled: bool(), spanishWhitelistEnabled: bool(),
       maxJobsPerPage: num(undefined, { minimum: 1 }), paginationLimit: num(undefined, { minimum: 1 }),
       crawlDelay: num('Milliseconds', { minimum: 0 }), autoExtract: bool(),
@@ -314,23 +313,6 @@ export const ASSISTANT_TOOLS: ToolDefinition[] = [
     name: 'sync_jobs_to_sheets', label: 'Sync jobs to Google Sheets', risk: 'external',
     description: 'Send a client\'s jobs to their Google Sheet through its Apps Script URL.',
     parameters: obj({ client_name: str(), limit: num('Default 200', { minimum: 1, maximum: 500 }) }, ['client_name']),
-  },
-
-  // ── Indeed accounts ──────────────────────────────────────────────────────
-  {
-    name: 'list_indeed_sessions', label: 'List Indeed accounts', risk: 'read',
-    description: 'Indeed scraper accounts (never cookie values): status, which agent holds them, errors, sign-in expiry.',
-    parameters: obj(),
-  },
-  {
-    name: 'reactivate_indeed_session', label: 'Reactivate an Indeed account', risk: 'write',
-    description: 'Put a blocked Indeed account back into rotation.',
-    parameters: obj({ session_id: str() }, ['session_id']),
-  },
-  {
-    name: 'force_release_indeed_session', label: 'Release an Indeed account', risk: 'write',
-    description: 'Free an Indeed account an agent left leased.',
-    parameters: obj({ session_id: str() }, ['session_id']),
   },
 
   // ── Recruiters and leads ─────────────────────────────────────────────────
