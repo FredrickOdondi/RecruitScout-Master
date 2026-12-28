@@ -1,7 +1,5 @@
 # RecruitScout-Master 🕵️‍♂️
 
-[![CI](https://github.com/FredrickOdondi/RecruitScout-Master/actions/workflows/ci.yml/badge.svg)](https://github.com/FredrickOdondi/RecruitScout-Master/actions/workflows/ci.yml)
-
 RecruitScout is a production-ready, autonomous Chrome Extension and Command Center designed for high-volume job listing extraction. It transforms any job board into a structured data source using a combination of schema-aware parsing, platform-specific extractors, and a powerful heuristic engine.
 
 ## 🚀 Key Features
