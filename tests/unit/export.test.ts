@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { CSVExporter } from '../../src/lib/export/csv-exporter';
 import { JSONExporter } from '../../src/lib/export/json-exporter';
-import { createMockJobs } from '../utils/setup';
+import { createMockJobs } from '../utils/mock-jobs';
 
 describe('CSV Exporter', () => {
   let jobs: any[];
@@ -13,7 +13,7 @@ describe('CSV Exporter', () => {
   describe('export', () => {
     it('should export jobs to CSV format', () => {
       const csv = CSVExporter.export(jobs);
-      expect(csv).toContain('title,company,location');
+      expect(csv).toContain('title,company,companyDomain,location,employmentType,url');
       expect(csv).toContain(jobs[0].title);
       expect(csv).toContain(jobs[0].company);
     });

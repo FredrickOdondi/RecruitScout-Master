@@ -185,8 +185,7 @@ export function parseDomain(url: string): string {
  */
 export function isValidUrl(url: string): boolean {
   try {
-    new URL(url);
-    return true;
+    return ['http:', 'https:'].includes(new URL(url).protocol);
   } catch {
     return false;
   }

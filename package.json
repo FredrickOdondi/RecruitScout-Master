@@ -13,6 +13,7 @@
     "check:glacier": "node scripts/check-glacier.mjs",
     "build:mcp": "node scripts/build-mcp.mjs",
     "test": "vitest",
+    "test:run": "vitest run",
     "test:coverage": "vitest --coverage",
     "generate-icons": "node scripts/generate-icons.js",
     "test:assistant": "vitest run tests/unit/assistant.test.ts tests/unit/mcp.test.ts --environment node"
