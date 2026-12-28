@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   cn,
   generateId,
@@ -17,6 +17,8 @@ import {
 } from '../../src/shared/utils';
 
 describe('Utils', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   describe('cn', () => {
     it('should merge class names correctly', () => {
       expect(cn('foo', 'bar')).toBe('foo bar');
@@ -167,31 +169,36 @@ describe('Utils', () => {
   });
 
   describe('debounce', () => {
-    it('should debounce function calls', (done) => {
-      const fn = jest.fn();
+    it('runs once, after the last call', () => {
+      vi.useFakeTimers();
+      const fn = vi.fn();
       const debounced = debounce(fn, 100);
 
-      debounced();
-      debounced();
-      debounced();
+      debounced('first');
+      vi.advanceTimersByTime(60);
+      debounced('last');
+      vi.advanceTimersByTime(60);
+      expect(fn).not.toHaveBeenCalled();
 
-      setTimeout(() => {
-        expect(fn).toHaveBeenCalledTimes(1);
-        done();
-      }, 150);
+      vi.advanceTimersByTime(40);
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(fn).toHaveBeenCalledWith('last');
     });
   });
 
   describe('throttle', () => {
-    it('should throttle function calls', () => {
-      const fn = jest.fn();
+    it('runs at once, then not again until the limit has passed', () => {
+      vi.useFakeTimers();
+      const fn = vi.fn();
       const throttled = throttle(fn, 100);
 
       throttled();
       throttled();
-      throttled();
-
       expect(fn).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(100);
+      throttled();
+      expect(fn).toHaveBeenCalledTimes(2);
     });
   });
 });
