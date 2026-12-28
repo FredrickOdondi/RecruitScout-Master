@@ -15,7 +15,7 @@ interface ExportTabProps {
 function sanitizeCell(val: string | undefined | null): string {
  if (!val) return'';
  let s = String(val).trim();
- if (/^[=+\-@]/.test(s)) s ="'" + s;
+ if (/^[=+\-@€$£]/.test(s)) s ="'" + s;
  if (s.length > 49000) s = s.substring(0, 49000) +'\n...[truncated]';
  return s;
 }
@@ -49,6 +49,11 @@ async function sendToGoogleSheets(
  headers: {'Content-Type':'text/plain;charset=utf-8' },
  body: JSON.stringify({ spreadsheetId: config.spreadsheetId, sheetName: config.sheetName, data: rows }),
  });
+}
+
+/** A job's value for an export field: database columns are all lowercase (companyDomain is companydomain). */
+export function cloudValue(job: SupabaseJob, field: string): any {
+ return (job as any)[field] ?? (job as any)[field.toLowerCase()] ??'';
 }
 
 // ── Fetch ALL matching jobs from Supabase (paginated) ─────────────────────────
@@ -189,7 +194,7 @@ export default function ExportTab({ settings, sendMessage }: ExportTabProps) {
  // Map to plain objects with only selected fields
  const rows = cloudJobs.map(j => {
  const obj: any = {};
- fieldKeys.forEach(k => { obj[k] = (j as any)[k] ??''; });
+ fieldKeys.forEach(k => { obj[k] = cloudValue(j, k); });
  return obj;
  });
  content = CSVExporter.export(rows, { fields: fieldKeys as any, headers, includeMetadata: false });
@@ -197,7 +202,7 @@ export default function ExportTab({ settings, sendMessage }: ExportTabProps) {
  } else if (format ==='xlsx') {
  const rows = cloudJobs.map(j => {
  const obj: any = {};
- fieldKeys.forEach(k => { obj[k] = (j as any)[k] ??''; });
+ fieldKeys.forEach(k => { obj[k] = cloudValue(j, k); });
  return obj;
  });
  content = XLSXExporter.exportAsExcelXML(rows, { fields: fieldKeys as any, headers, includeHeaders: true });

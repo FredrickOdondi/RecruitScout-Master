@@ -4,6 +4,37 @@
 // src/mcp/runtime.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 
+// src/shared/salary.ts
+var SYMBOLS = { USD: "$", EUR: "\u20AC", GBP: "\xA3", CAD: "C$", AUD: "A$", JPY: "\xA5", INR: "\u20B9", CHF: "CHF " };
+var NUMBER = String.raw`\d{1,3}(?:[.,'\u00a0\u202f ]\d{3})+(?!\d)(?:[.,]\d{1,2}(?!\d))?|\d+(?:[.,]\d{1,2}(?!\d))?`;
+var AMOUNT = String.raw`(${NUMBER})\s?(k\b|mila\b)?(?:,-)?`;
+var CURRENCY = String.raw`(?:C\$|A\$|[€$£¥₹]|\b(?:euros?|EUR|USD|GBP|CAD|AUD|CHF)\b)`;
+var TO = String.raw`\s*(?:[-–—/]|\b(?:ad?|ed?(?:\s+(?:i|gli))?|ai|agli|to|and|y|hasta|fino\s+ad?)\b)\s*`;
+var MONEY = new RegExp(
+  String.raw`(?<![\d.,])(${CURRENCY})?\s?${AMOUNT}\s?(${CURRENCY})?(?:${TO}(${CURRENCY})?\s?${AMOUNT}(?![\d%])\s?(${CURRENCY})?)?`,
+  "gi"
+);
+var PERIOD_TEXT = {
+  hourly: "per hour",
+  daily: "per day",
+  weekly: "per week",
+  monthly: "per month",
+  yearly: "per year"
+};
+function formatSalary(salary) {
+  if (!salary) return "";
+  if (typeof salary === "string") return salary;
+  const symbol = salary.currency ? SYMBOLS[salary.currency.toUpperCase()] ?? `${salary.currency} ` : "";
+  const money = (n) => symbol + n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+  const { min, max } = salary;
+  let text2 = "";
+  if (min && max) text2 = min === max ? money(min) : `${money(min)} - ${money(max)}`;
+  else if (min) text2 = `From ${money(min)}`;
+  else if (max) text2 = `Up to ${money(max)}`;
+  if (!text2) return typeof salary.raw === "string" ? salary.raw : "";
+  return salary.period ? `${text2} ${PERIOD_TEXT[salary.period]}` : text2;
+}
+
 // src/shared/job-id.ts
 function indeedJobKey(url) {
   if (!url) return null;
@@ -55,15 +86,6 @@ var SupabaseClient = class _SupabaseClient {
    * Format JobData to SupabaseJob
    */
   formatJob(job) {
-    let salaryString = "";
-    if (job.salary) {
-      const parts = [];
-      if (job.salary.min) parts.push(`$${job.salary.min.toLocaleString()}`);
-      if (job.salary.max) parts.push(`$${job.salary.max.toLocaleString()}`);
-      if (job.salary.currency) parts.push(job.salary.currency);
-      if (job.salary.period) parts.push(`/${job.salary.period}`);
-      salaryString = parts.join(" ") || job.salary.raw || "";
-    }
     const id = jobId(job.url, job.title, job.company, job.client);
     return {
       id,
@@ -74,7 +96,7 @@ var SupabaseClient = class _SupabaseClient {
       employmenttype: job.employmentType ?? null,
       url: job.url,
       dateposted: job.datePosted ?? null,
-      salary: salaryString ?? null,
+      salary: formatSalary(job.salary),
       source: job.source,
       extractedat: job.extractedAt,
       status: job.status ?? null,
@@ -3341,7 +3363,7 @@ var CSVExporter = class {
       const values = exportFields.map((field) => {
         let value;
         if (field === "salary" && job.salary) {
-          value = this.formatSalary(job.salary);
+          value = formatSalary(job.salary);
         } else if (field === "description" && !includeMetadata && job.description) {
           value = truncateText(job.description.replace(/[\r\n]+/g, " "), 500);
         } else {
@@ -3382,17 +3404,6 @@ var CSVExporter = class {
       "extractedAt",
       "status"
     ];
-  }
-  /**
-   * Format salary for CSV
-   */
-  static formatSalary(salary) {
-    const parts = [];
-    if (salary.min) parts.push(`$${salary.min.toLocaleString()}`);
-    if (salary.max) parts.push(`$${salary.max.toLocaleString()}`);
-    if (salary.currency) parts.push(salary.currency);
-    if (salary.period) parts.push(`/${salary.period}`);
-    return parts.join(" ");
   }
   /**
    * Parse CSV string to array of objects
@@ -3609,7 +3620,7 @@ var XLSXExporter = class {
       const values = exportFields.map((field) => {
         let value;
         if (field === "salary" && job.salary) {
-          value = this.formatSalary(job.salary);
+          value = formatSalary(job.salary);
         } else if (field === "description" && !includeMetadata && job.description) {
           value = truncateText(job.description.replace(/[\r\n]+/g, " "), 500);
         } else {
@@ -3667,17 +3678,6 @@ var XLSXExporter = class {
       "extractedAt",
       "status"
     ];
-  }
-  /**
-   * Format salary for XLSX
-   */
-  static formatSalary(salary) {
-    const parts = [];
-    if (salary.min) parts.push(`$${salary.min.toLocaleString()}`);
-    if (salary.max) parts.push(`$${salary.max.toLocaleString()}`);
-    if (salary.currency) parts.push(salary.currency);
-    if (salary.period) parts.push(`/${salary.period}`);
-    return parts.join(" ");
   }
   /**
    * Generate a simple Excel XML format (alternative approach)
@@ -3739,7 +3739,7 @@ var XLSXExporter = class {
         let value = job[field];
         const type = this.getCellType(field, value);
         if (field === "salary" && job.salary) {
-          value = this.formatSalary(job.salary);
+          value = formatSalary(job.salary);
         } else if (field === "description" && job.description) {
           value = truncateText(job.description.replace(/[\r\n]+/g, " "), 500);
         }

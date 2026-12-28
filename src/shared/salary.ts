@@ -131,9 +131,13 @@ const PERIOD_TEXT: Record<SalaryPeriod, string> = {
   hourly: 'per hour', daily: 'per day', weekly: 'per week', monthly: 'per month', yearly: 'per year',
 };
 
-/** "€28,000 - €35,000 per year": the one way a salary is written, in the database, sheets and exports. */
-export function formatSalary(salary: SalaryInfo | null | undefined): string {
+/**
+ * "€28,000 - €35,000 per year": the one way a salary is written, in the database, sheets and exports.
+ * Jobs from the database already have it as text, which is kept as it is.
+ */
+export function formatSalary(salary: SalaryInfo | string | null | undefined): string {
   if (!salary) return '';
+  if (typeof salary === 'string') return salary;
   const symbol = salary.currency ? SYMBOLS[salary.currency.toUpperCase()] ?? `${salary.currency} ` : '';
   const money = (n: number) => symbol + n.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
   const { min, max } = salary;
@@ -141,6 +145,6 @@ export function formatSalary(salary: SalaryInfo | null | undefined): string {
   if (min && max) text = min === max ? money(min) : `${money(min)} - ${money(max)}`;
   else if (min) text = `From ${money(min)}`;
   else if (max) text = `Up to ${money(max)}`;
-  if (!text) return '';
+  if (!text) return typeof salary.raw === 'string' ? salary.raw : '';
   return salary.period ? `${text} ${PERIOD_TEXT[salary.period]}` : text;
 }

@@ -755,7 +755,7 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
     sanitizeCell(job.url || ''),
     sanitizeCell(job.datePosted || job.dateposted || ''),
     sanitizeCell(job.employmentType || job.employmenttype || ''),
-    sanitizeCell(typeof job.salary === 'string' ? job.salary : formatSalary(job.salary)),
+    sanitizeCell(formatSalary(job.salary)),
     sanitizeCell(job.status || 'Active'),
     sanitizeCell(job.source || '')
   ]);
