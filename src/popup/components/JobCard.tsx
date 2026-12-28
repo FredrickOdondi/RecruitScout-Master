@@ -1,3 +1,4 @@
+import { formatSalary } from '../../shared/salary';
 import React from'react';
 
 interface JobCardProps {
@@ -63,14 +64,9 @@ export default function JobCard({ job, isSelected, isExpanded, onToggleSelect, o
  {job.employmentType}
  </span>
  )}
- {job.salary && (
+ {formatSalary(job.salary) && (
  <span className="px-2 py-0.5 text-xs text-gray-700 bg-gray-100 border border-gray-200 rounded-md">
- {job.salary.min && job.salary.max
- ?`$${job.salary.min.toLocaleString()} - $${job.salary.max.toLocaleString()}`
- : job.salary.min
- ? `$${job.salary.min.toLocaleString()}+`
- :'Salary info'
- }
+ {formatSalary(job.salary)}
  </span>
  )}
  {job.postedAgo && (

@@ -129,23 +129,23 @@ export class SchemaParser {
    * Parse salary information
    */
   private static parseSalary(data: any): SalaryInfo | undefined {
-    const baseSalary = data.baseSalary || data.salaryCurrency;
+    const baseSalary = data.baseSalary;
 
     if (!baseSalary) return undefined;
 
-    const min = baseSalary.value?.min || baseSalary.minValue;
-    const max = baseSalary.value?.max || baseSalary.maxValue;
+    const amount = typeof baseSalary.value === 'object' ? baseSalary.value?.value : baseSalary.value ?? baseSalary;
+    const min = baseSalary.value?.minValue ?? baseSalary.minValue ?? amount;
+    const max = baseSalary.value?.maxValue ?? baseSalary.maxValue ?? amount;
     const currency = baseSalary.currency || data.salaryCurrency;
 
     // Parse period from unitText or employmentType
-    const period = this.parseSalaryPeriod(baseSalary.unitText || data.unitText);
+    const period = this.parseSalaryPeriod(baseSalary.value?.unitText || baseSalary.unitText || data.unitText);
 
     return {
       min: min ? parseFloat(min) : undefined,
       max: max ? parseFloat(max) : undefined,
       currency,
       period,
-      raw: baseSalary.value || baseSalary,
     };
   }
 
@@ -157,6 +157,7 @@ export class SchemaParser {
 
     const text = unitText.toLowerCase();
     if (text.includes('hour')) return 'hourly';
+    if (text.includes('day')) return 'daily';
     if (text.includes('month')) return 'monthly';
     if (text.includes('year') || text.includes('annually')) return 'yearly';
     if (text.includes('week')) return 'weekly';

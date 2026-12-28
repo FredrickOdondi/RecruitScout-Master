@@ -1,7 +1,7 @@
 import { JobData } from '../../shared/types';
 import { generateId } from '../../shared/utils';
 import { FieldExtractors } from './field-extractors';
-import { SalaryParser } from './salary-parser';
+import { parseSalaryInDescription } from '../../shared/salary';
 
 /**
  * Platform-specific extractor for Trovolavoro
@@ -108,7 +108,7 @@ export class TrovolavoroExtractor {
 
           // Try to parse salary from snippet if available
           if (description) {
-            const salaryInfo = SalaryParser.parse(description);
+            const salaryInfo = parseSalaryInDescription(description);
             if (salaryInfo) {
               job.salary = salaryInfo;
             }

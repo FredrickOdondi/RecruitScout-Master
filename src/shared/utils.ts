@@ -294,41 +294,6 @@ export function stripHtml(html: string): string {
 }
 
 /**
- * Parse salary range
- */
-export function parseSalaryRange(text: string): { min?: number; max?: number } | null {
-  const patterns = [
-    /(\$[\d,]+)\s*[-–]\s*(\$[\d,]+)/i,
-    /(\d+,\d+)\s*[-–]\s*(\d+,\d+)/,
-    /(\d+)\s*[-–]\s*(\d+)/,
-  ];
-
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (match) {
-      const min = parseInt(match[1].replace(/[^0-9]/g, ''), 10);
-      const max = parseInt(match[2].replace(/[^0-9]/g, ''), 10);
-      if (!isNaN(min) && !isNaN(max)) {
-        return { min, max };
-      }
-    }
-  }
-
-  return null;
-}
-
-/**
- * Extract number from text
- */
-export function extractNumber(text: string): number | null {
-  const match = text.match(/[\d,]+(?:\.\d+)?/);
-  if (match) {
-    return parseFloat(match[0].replace(/,/g, ''));
-  }
-  return null;
-}
-
-/**
  * Check if element is visible
  */
 export function isElementVisible(element: Element): boolean {

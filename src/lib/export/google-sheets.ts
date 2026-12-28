@@ -1,3 +1,4 @@
+import { formatSalary } from '../../shared/salary';
 import { JobData } from '../../shared/types';
 
 export class GoogleSheetsClient {
@@ -37,16 +38,6 @@ export class GoogleSheetsClient {
     ];
 
     const rows = jobs.map(job => {
-      let salaryString = '';
-      if (job.salary) {
-        const parts: string[] = [];
-        if (job.salary.min) parts.push(`$${job.salary.min.toLocaleString()}`);
-        if (job.salary.max) parts.push(`$${job.salary.max.toLocaleString()}`);
-        if (job.salary.currency) parts.push(job.salary.currency);
-        if (job.salary.period) parts.push(`/${job.salary.period}`);
-        salaryString = parts.join(' ') || job.salary.raw || '';
-      }
-
       return [
         this.sanitizeForSheets(job.title),
         this.sanitizeForSheets(job.company),
@@ -56,7 +47,7 @@ export class GoogleSheetsClient {
         job.url || '',
         this.sanitizeForSheets(job.datePosted),
         this.sanitizeForSheets(job.employmentType),
-        this.sanitizeForSheets(salaryString),
+        this.sanitizeForSheets(formatSalary(job.salary)),
         this.sanitizeForSheets(job.status),
         this.sanitizeForSheets(job.source)
       ];

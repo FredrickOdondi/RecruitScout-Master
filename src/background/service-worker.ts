@@ -11,6 +11,7 @@ import { ensureSheetHeaders, appendToGoogleSheet } from '../lib/export/google-sh
 import { jobId } from '../shared/job-id';
 import { chooseCompanyDomain, domainMatchesCompany, sameCompanyName } from './company-domain';
 import { searchBaseUrl, isIndeedAccountSite } from './search-site';
+import { formatSalary, rereadSalary } from '../shared/salary';
 import { findClient, sheetSyncKey, stampClient } from './client-routing';
 
 function hostOf(url: string): string {
@@ -624,7 +625,7 @@ async function enrichAndSave(jobs: any[]): Promise<{ newCount: number; skippedCo
         client: job.client || existing.client,
         client_id: job.client_id || existing.client_id,
         description: job.description || existing.description,
-        salary: job.salary || existing.salary,
+        salary: job.salary || rereadSalary(existing.salary),
         metadata: { ...existing.metadata, ...job.metadata }
       };
     }
@@ -654,7 +655,7 @@ async function enrichAndSave(jobs: any[]): Promise<{ newCount: number; skippedCo
 function sanitizeCell(val: any): string {
   if (!val) return '';
   let s = String(val).trim();
-  if (/^[=+\-@]/.test(s)) s = "'" + s;
+  if (/^[=+\-@€$£]/.test(s)) s = "'" + s; // € too: an Italian sheet reads "€28,000" as 28 euros
   if (s.length > 49000) s = s.substring(0, 49000) + '\n...[truncated]';
   return s;
 }
@@ -754,7 +755,7 @@ async function triggerAutomaticGoogleSheetsSync(jobs: any[]) {
     sanitizeCell(job.url || ''),
     sanitizeCell(job.datePosted || job.dateposted || ''),
     sanitizeCell(job.employmentType || job.employmenttype || ''),
-    sanitizeCell(job.salary || ''),
+    sanitizeCell(typeof job.salary === 'string' ? job.salary : formatSalary(job.salary)),
     sanitizeCell(job.status || 'Active'),
     sanitizeCell(job.source || '')
   ]);

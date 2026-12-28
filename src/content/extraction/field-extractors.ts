@@ -6,11 +6,10 @@ import {
   querySelectorAllSafe,
   parseDomain,
   generateId,
-  extractNumber,
   getRelativeTime,
 } from '../../shared/utils';
 import { HEURISTIC_SELECTORS, EMPLOYMENT_TYPE_KEYWORDS, LOCATION_TYPE_KEYWORDS } from '../../shared/constants';
-import { SalaryParser } from './salary-parser';
+import { parseSalary } from '../../shared/salary';
 
 /**
  * Field-specific extractors for job data
@@ -145,7 +144,7 @@ export class FieldExtractors {
   static extractSalary(container: Element): any {
     const salaryElement = querySelectorSafe(container, HEURISTIC_SELECTORS.salary);
     if (salaryElement) {
-      return SalaryParser.parse(extractText(salaryElement)) || undefined;
+      return parseSalary(extractText(salaryElement)) || undefined;
     }
     
     // Scan all children for salary indicators
@@ -154,7 +153,7 @@ export class FieldExtractors {
       .filter(t => t.length < 100 && (t.includes('$') || t.includes('€') || t.includes('£') || t.toLowerCase().includes('salary') || t.toLowerCase().includes('a year')));
     
     for (const text of items) {
-      const salary = SalaryParser.parse(text);
+      const salary = parseSalary(text);
       if (salary) return salary;
     }
     
